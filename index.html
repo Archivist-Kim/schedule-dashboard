@@ -89,6 +89,11 @@ summary small{font-weight:500;color:var(--muted);font-size:12px}
 .name{width:170px;flex:none;font-weight:600}
 .proj .t{font-weight:600}
 .proj .f{color:var(--muted);font-size:12px;display:block;font-weight:400}
+.chip{display:inline-block;font-size:11px;font-weight:600;border-radius:999px;padding:1px 8px;margin-left:4px;
+  background:hsl(var(--h) 75% 90%);color:hsl(var(--h) 45% 26%)}
+@media (prefers-color-scheme: dark){.chip{background:hsl(var(--h) 32% 24%);color:hsl(var(--h) 60% 84%)}}
+.row.done .chip{opacity:.55}
+.tm{font-weight:700;color:var(--text);font-variant-numeric:tabular-nums}
 .tag{font-size:11px;font-weight:700;border:1px solid var(--line);border-radius:5px;padding:0 5px;color:var(--muted);flex:none;white-space:nowrap}
 .who{width:120px;flex:none;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mini{background:none;border:1px solid var(--line);border-radius:6px;padding:0 7px;font-size:12px;cursor:pointer;color:var(--muted);flex:none}
@@ -218,17 +223,29 @@ function evRow(e, showDate) {
     '<span class="t">' + (e.link ? '<a class="lnk" target="_blank" rel="noopener" href="' + esc(e.link) + '">' + esc(e.title) + "</a>" : esc(e.title)) + esc(span) +
     (e.location ? ' <span class="m">' + esc(e.location) + "</span>" : "") + '</span><span class="m">' + esc(e.cal) + "</span></div>";
 }
+// 구글 태스크 API는 시간을 주지 않는다. 제목 앞의 "14:00 " 표기를 시간으로 읽는다.
+function splitTime(title) {
+  const m = /^(\d{1,2}):(\d{2})\s+(.*)$/.exec(title);
+  return m && +m[1] < 24 && +m[2] < 60 ? { time: m[1].padStart(2, "0") + ":" + m[2], text: m[3] } : { time: "", text: title };
+}
+// 목록(분류)마다 파스텔 바탕색. 색상환을 고르게 나눠 목록 순서대로 준다.
+const HUES = [212, 28, 140, 280, 350, 52, 176, 316, 96, 244];
+function listChip(t) {
+  const i = Math.max(0, S.data.tasks.lists.findIndex(l => l.id === t.list));
+  return '<span class="chip" style="--h:' + HUES[i % HUES.length] + '">' + esc(t.listTitle) + "</span>";
+}
 function taskRow(t, mode) {
+  const st = splitTime(t.title);
   let meta = "";
   if (t.due && mode !== "today") {
     const n = diffDays(t.due, S.date);
-    meta = md(t.due) + (n < 0 ? ', <span class="late">' + (-n) + "일 지남</span>" : n > 0 ? ", " + n + "일 남음" : "");
-  }
+    meta = md(t.due) + (st.time ? " <b class=\"tm\">" + st.time + "</b>" : "") + (n < 0 ? ', <span class="late">' + (-n) + "일 지남</span>" : n > 0 ? ", " + n + "일 남음" : "");
+  } else if (st.time) meta = '<b class="tm">' + st.time + "</b>";
   const multi = S.data.tasks.lists.length > 1;
   return '<div class="row' + (t.done ? " done" : "") + (t.sub ? " sub" : "") + '">' +
     '<input type="checkbox" data-task="' + esc(t.id) + '" data-list="' + esc(t.list) + '"' + (t.done ? " checked" : "") + ">" +
-    '<span class="t" title="' + esc(t.notes) + '">' + esc(t.title) + "</span>" +
-    '<span class="m">' + meta + (multi ? (meta ? ", " : "") + esc(t.listTitle) : "") + "</span>" +
+    '<span class="t" title="' + esc(t.notes) + '">' + esc(st.text) + "</span>" +
+    '<span class="m">' + meta + (multi ? " " + listChip(t) : "") + "</span>" +
     '<span class="acts"><button class="mini" data-edit="' + esc(t.id) + '">수정</button><button class="mini" data-del="' + esc(t.id) + '">삭제</button></span></div>';
 }
 function findTask(id) {
@@ -236,8 +253,10 @@ function findTask(id) {
   return [...T.today, ...T.overdue, ...T.upcoming, ...T.nodate].find(t => t.id === id);
 }
 function editForm(t) {
-  return '<form class="add edit" data-save="' + esc(t.id) + '"><input name="title" value="' + esc(t.title) + '" autocomplete="off">' +
+  const st = splitTime(t.title);
+  return '<form class="add edit" data-save="' + esc(t.id) + '"><input name="title" value="' + esc(st.text) + '" autocomplete="off">' +
     '<input type="date" name="due" value="' + esc(t.due) + '" aria-label="기한 날짜" title="기한 날짜(비우면 기한 없음)">' +
+    '<input type="time" name="time" value="' + esc(st.time) + '" aria-label="시간(선택)" title="시간(비우면 시간 없음)">' +
     '<button class="btn">저장</button><button type="button" class="btn" data-cancel="1">취소</button></form>';
 }
 function listRow(it, id) {
@@ -426,7 +445,8 @@ document.addEventListener("submit", async e => {
   if (sv) {
     e.preventDefault();
     const t = findTask(sv.dataset.save); if (!t) return;
-    const title = sv.elements.title.value.trim(); if (!title) return toast("제목이 비어 있다.");
+    let title = sv.elements.title.value.trim(); if (!title) return toast("제목이 비어 있다.");
+    if (sv.elements.time.value) title = sv.elements.time.value + " " + title;
     try {
       await post("/api/task/update", { list: t.list, id: t.id, title, due: sv.elements.due.value });
       S.editing = false; await load(true);
