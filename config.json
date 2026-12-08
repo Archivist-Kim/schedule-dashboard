@@ -1,0 +1,22 @@
+{
+  "app_name": "일정 대시보드",
+  "port": 8766,
+  "comment": "vault.machines 에 컴퓨터 이름별 볼트 경로를 적으면 그 값이 우선한다. 비워 두면 흔한 iCloud 위치를 자동으로 찾는다.",
+  "vault": {
+    "machines": {},
+    "default": ""
+  },
+  "obsidian_vault_name": "MyVault",
+  "horizon_days": 14,
+  "calendars_exclude": [],
+  "default_tasklist": "",
+  "projects_dir": "02. Projects",
+  "mail": { "univ": true, "gmail": true, "reply_min_days": 2, "reply_max_days": 14 },
+  "lists": [
+    { "id": "contacts", "title": "연락할 사람", "file": "07. Area/Schedule/대시보드 - 연락할 사람.md" },
+    { "id": "waiting", "title": "회신, 전달 대기", "file": "07. Area/Schedule/대시보드 - 회신 전달 대기.md" },
+    { "id": "memo", "title": "메모, 소재 수집", "file": "07. Area/Schedule/대시보드 - 메모.md" }
+  ],
+  "outputs_exclude_dirs": ["00. System", "05. Zotero", "06. Templates", "Tags", "07. Area/Daily Notes", "07. Area/Schedule", "01. Reference Notes/Notion", "07. Area/Private/네이버 블로그"],
+  "outputs_exts": ["md", "docx", "hwp", "hwpx", "pptx", "xlsx"]
+}

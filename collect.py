@@ -1,0 +1,419 @@
+# -*- coding: utf-8 -*-
+"""수집기: 구글 캘린더와 태스크, 볼트, 자동화 상태를 읽어 하루치 화면 자료를 만든다."""
+import os
+import re
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, time as dtime, timedelta
+
+from google_api import GoogleError, NotConnected
+
+WD = "월화수목금토일"
+
+
+def local_tz():
+    return datetime.now().astimezone().tzinfo
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+# ───────────── 구글 캘린더 ─────────────
+def _event_row(ev, cal, tz):
+    s, e = ev.get("start", {}), ev.get("end", {})
+    row = {
+        "id": ev.get("id"), "title": ev.get("summary") or "(제목 없음)",
+        "cal": cal.get("summaryOverride") or cal.get("summary", ""),
+        "color": cal.get("backgroundColor", ""),
+        "location": ev.get("location", ""), "link": ev.get("htmlLink", ""),
+    }
+    if "date" in s:
+        row.update(allDay=True, start=s["date"], end=e.get("date", s["date"]), time="", endTime="")
+    else:
+        try:
+            st = datetime.fromisoformat(s["dateTime"]).astimezone(tz)
+            en = datetime.fromisoformat(e["dateTime"]).astimezone(tz)
+        except (KeyError, ValueError):
+            return None
+        end_day = en.date()
+        if en.time() == dtime.min and en.date() > st.date():
+            end_day = en.date() - timedelta(days=1)
+        row.update(allDay=False, start=st.date().isoformat(),
+                   end=(end_day + timedelta(days=1)).isoformat(),
+                   time=st.strftime("%H:%M"), endTime=en.strftime("%H:%M"))
+    return row
+
+
+def collect_calendar(g, day, horizon, exclude):
+    tz = local_tz()
+    t0 = datetime.combine(day, dtime.min, tz)
+    t1 = t0 + timedelta(days=horizon + 1)
+    cals = [c for c in g.calendars()
+            if c.get("selected", True) is not False and not c.get("hidden")
+            and (c.get("summaryOverride") or c.get("summary", "")) not in exclude]
+
+    def fetch(c):
+        try:
+            return c, g.events(c["id"], t0.isoformat(), t1.isoformat()), None
+        except GoogleError as e:
+            return c, [], str(e)
+
+    rows, errors = [], []
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        for c, evs, err in ex.map(fetch, cals):
+            if err:
+                errors.append(f"{c.get('summary', '')}: {err}")
+            for ev in evs:
+                if ev.get("status") == "cancelled":
+                    continue
+                r = _event_row(ev, c, tz)
+                if r:
+                    rows.append(r)
+    d = day.isoformat()
+    rows.sort(key=lambda r: (r["start"], not r["allDay"], r["time"], r["title"]))
+    today = [r for r in rows if r["start"] <= d < r["end"]]
+    today.sort(key=lambda r: (not r["allDay"], r["time"], r["title"]))
+    upcoming = [r for r in rows if r["start"] > d]
+    return {"today": today, "upcoming": upcoming, "errors": errors}
+
+
+# ───────────── 구글 태스크 ─────────────
+def collect_tasks(g, day):
+    tz = local_tz()
+    since = datetime.combine(day, dtime.min, tz).isoformat()
+    lists = g.tasklists()
+
+    def fetch(tl):
+        open_ = g.tasks_open(tl["id"])
+        done = [t for t in g.tasks_done_since(tl["id"], since) if t.get("status") == "completed"]
+        return tl, open_ + done
+
+    rows = []
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        for tl, items in ex.map(fetch, lists):
+            for t in items:
+                if t.get("deleted") or not (t.get("title") or "").strip():
+                    continue
+                rows.append({
+                    "id": t["id"], "list": tl["id"], "listTitle": tl.get("title", ""),
+                    "title": t["title"].strip(), "notes": (t.get("notes") or "")[:300],
+                    "due": (t.get("due") or "")[:10],
+                    "done": t.get("status") == "completed",
+                    "sub": bool(t.get("parent")), "link": t.get("webViewLink", ""),
+                    "pos": t.get("position", ""),
+                })
+    d = day.isoformat()
+    def key(r):  # 제목이 "14:00 ..."으로 시작하면 그 시간 순으로 먼저 놓는다
+        m = re.match(r"(\d{1,2}):(\d{2})\s", r["title"])
+        return (r["due"] or "9999", m.group(1).zfill(2) + m.group(2) if m else "9999", r["listTitle"], r["pos"])
+    out = {
+        "today": sorted([r for r in rows if r["due"] == d], key=key),
+        "overdue": sorted([r for r in rows if r["due"] and r["due"] < d], key=key),
+        "upcoming": sorted([r for r in rows if r["due"] > d], key=key),
+        "nodate": sorted([r for r in rows if not r["due"]], key=key),
+        "lists": [{"id": tl["id"], "title": tl.get("title", "")} for tl in lists],
+    }
+    return out
+
+
+# ───────────── 볼트 목록 노트(연락할 사람, 메모 등) ─────────────
+_ITEM = re.compile(r"^(\s*)- \[( |x|X)\] (.*)$")
+_STAMP = re.compile(r"\s*%%(\d{4}-\d{2}-\d{2})%%\s*$")
+
+
+def list_read(vault, spec):
+    path = os.path.join(vault, spec["file"])
+    items = []
+    for i, line in enumerate(read_text(path).splitlines()):
+        m = _ITEM.match(line)
+        if not m:
+            continue
+        raw = m.group(3)
+        sm = _STAMP.search(raw)
+        items.append({"line": i, "raw": raw, "text": _STAMP.sub("", raw).strip(),
+                      "added": sm.group(1) if sm else "", "done": m.group(2) != " "})
+    return {"id": spec["id"], "title": spec["title"], "file": spec["file"],
+            "exists": os.path.isfile(path), "items": items}
+
+
+def _touch_updated(text):
+    """프런트매터의 updated 날짜를 오늘로 바꾼다(있을 때만)."""
+    if not text.startswith("---"):
+        return text
+    end = text.find("\n---", 3)
+    if end < 0:
+        return text
+    head = re.sub(r"(?m)^updated:.*$", "updated: " + date.today().isoformat(), text[:end], count=1)
+    return head + text[end:]
+
+
+def _write(path, text, newline):
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text.replace("\r\n", "\n").replace("\n", newline))
+
+
+def _newline_of(path):
+    try:
+        with open(path, "rb") as f:
+            return "\r\n" if b"\r\n" in f.read(4096) else "\n"
+    except OSError:
+        return "\n"
+
+
+def list_add(vault, spec, text):
+    text = " ".join(text.split())
+    if not text:
+        raise ValueError("내용이 비어 있다.")
+    path = os.path.join(vault, spec["file"])
+    today = date.today().isoformat()
+    line = f"- [ ] {text} %%{today}%%"
+    if not os.path.isfile(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        title = os.path.splitext(os.path.basename(path))[0]
+        body = (f"---\ntitle: {title}\ntype: reference\nric: none\nstatus: active\n"
+                f"tags:\n  - system\n  - schedule\ncreated: {today}\nupdated: {today}\nrelated: []\n---\n\n"
+                f"# {spec['title']}\n\n"
+                "일정 대시보드가 읽고 쓰는 목록이다. 옵시디언에서 직접 고쳐도 된다.\n\n"
+                f"{line}\n")
+        _write(path, body, "\n")
+        return
+    nl = _newline_of(path)
+    cur = read_text(path)
+    if not cur.endswith("\n"):
+        cur += "\n"
+    _write(path, _touch_updated(cur + line + "\n"), nl)
+
+
+def list_toggle(vault, spec, line_no, raw, done):
+    """줄 번호와 원문이 함께 맞을 때만 그 줄의 체크 상태를 바꾼다."""
+    path = os.path.join(vault, spec["file"])
+    nl = _newline_of(path)
+    lines = read_text(path).split("\n")
+    idx = None
+    if 0 <= line_no < len(lines):
+        m = _ITEM.match(lines[line_no].rstrip("\r"))
+        if m and m.group(3) == raw:
+            idx = line_no
+    if idx is None:  # 옵시디언에서 줄이 밀렸을 수 있다. 같은 원문이 하나뿐이면 그 줄을 쓴다.
+        hits = [i for i, l in enumerate(lines)
+                if (mm := _ITEM.match(l.rstrip("\r"))) and mm.group(3) == raw]
+        if len(hits) != 1:
+            raise ValueError("노트가 그사이 바뀌었다. 화면을 갱신한 뒤 다시 시도한다.")
+        idx = hits[0]
+    m = _ITEM.match(lines[idx].rstrip("\r"))
+    lines[idx] = f"{m.group(1)}- [{'x' if done else ' '}] {m.group(3)}"
+    _write(path, _touch_updated("\n".join(lines)), nl)
+
+
+# ───────────── 연구 과제 ─────────────
+_DOC_EXTS = {"md", "docx", "hwp", "hwpx", "pptx", "xlsx", "pdf"}
+
+
+def _walk(root, skip_dirs=()):
+    stack = [root]
+    while stack:
+        d = stack.pop()
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    if e.name.startswith("."):
+                        continue
+                    if e.is_dir(follow_symlinks=False):
+                        if e.path not in skip_dirs:
+                            stack.append(e.path)
+                    else:
+                        yield e
+        except OSError:
+            continue
+
+
+def collect_projects(vault, projects_dir):
+    root = os.path.join(vault, projects_dir)
+    now = datetime.now()
+    out = []
+    try:
+        dirs = [e for e in os.scandir(root) if e.is_dir() and not e.name.startswith(".")]
+    except OSError:
+        return out
+    for d in dirs:
+        latest, latest_m, week, total = None, 0, 0, 0
+        for e in _walk(d.path):
+            if e.name.rsplit(".", 1)[-1].lower() not in _DOC_EXTS or e.name.startswith("_"):
+                continue
+            try:
+                m = e.stat().st_mtime
+            except OSError:
+                continue
+            total += 1
+            if (now - datetime.fromtimestamp(m)).days < 7:
+                week += 1
+            if m > latest_m:
+                latest, latest_m = e, m
+        row = {"name": d.name, "total": total, "week": week, "latest": "", "latestPath": "",
+               "latestDate": "", "days": None}
+        if latest:
+            lm = datetime.fromtimestamp(latest_m)
+            row.update(latest=latest.name, latestPath=os.path.relpath(latest.path, vault).replace("\\", "/"),
+                       latestDate=lm.date().isoformat(), days=(now.date() - lm.date()).days)
+        out.append(row)
+    out.sort(key=lambda r: (r["days"] is None, r["days"] if r["days"] is not None else 0, r["name"]))
+    return out
+
+
+# ───────────── 그날의 산출물 ─────────────
+def collect_outputs(vault, day, exclude_dirs, exts, limit=30):
+    skip = {os.path.normpath(os.path.join(vault, x)) for x in exclude_dirs}
+    exts = {x.lower() for x in exts}
+    rows = []
+    for e in _walk(vault, skip):
+        if e.name.rsplit(".", 1)[-1].lower() not in exts:
+            continue
+        if re.search(r" \d\.\w+$", e.name):  # iCloud 충돌 사본
+            continue
+        try:
+            m = datetime.fromtimestamp(e.stat().st_mtime)
+        except OSError:
+            continue
+        if m.date() != day:
+            continue
+        rel = os.path.relpath(e.path, vault).replace("\\", "/")
+        rows.append({"name": e.name, "path": rel, "folder": os.path.dirname(rel), "time": m.strftime("%H:%M")})
+    rows.sort(key=lambda r: r["time"], reverse=True)
+    return {"items": rows[:limit], "total": len(rows)}
+
+
+# ───────────── 문헌 파이프라인, 자동화 상태 ─────────────
+def _last_entry(text):
+    ents = re.findall(r"^- (\d{4}-\d{2}-\d{2})(?: \d{2}:\d{2})? · (.+)$", text, re.M)
+    return ents[-1] if ents else None
+
+
+def _ago(d):
+    try:
+        n = (date.today() - date.fromisoformat(d)).days
+    except ValueError:
+        return d
+    return "오늘" if n == 0 else "어제" if n == 1 else f"{n}일 전"
+
+
+def collect_automation(vault):
+    sysd = os.path.join(vault, "00. System")
+    today = date.today().isoformat()
+    rows = []
+
+    t = read_text(os.path.join(sysd, "_상태 - 문헌요약 실행기록.md"))
+    m = re.search(rf"^- {today} · (\S+)", t, re.M)
+    if m:
+        rows.append({"name": "문헌요약(Zotero)", "state": "ok", "text": f"오늘 완료, {m.group(1)}"})
+    else:
+        last = _last_entry(t)
+        rows.append({"name": "문헌요약(Zotero)", "state": "warn",
+                     "text": "오늘 실행 기록 없음" + (f" (마지막 {_ago(last[0])})" if last else "")})
+
+    state = os.path.join(vault, "01. Reference Notes", "Notion", ".notion_state.json")
+    if os.path.exists(state):
+        mt = datetime.fromtimestamp(os.path.getmtime(state))
+        ok = mt.date() == date.today()
+        rows.append({"name": "노션 반입", "state": "ok" if ok else "idle",
+                     "text": f"상태 갱신 {mt:%H:%M}" if ok else f"마지막 갱신 {_ago(mt.date().isoformat())}"})
+
+    for name, fn, stale in (("B아카이브 색인(주간)", "_상태 - B아카이브색인 실행기록.md", 8),
+                            ("네이버 블로그 반입", "_상태 - 네이버블로그 반입기록.md", 8),
+                            ("볼트 백업(반월)", "_상태 - 볼트백업 실행기록.md", 17)):
+        last = _last_entry(read_text(os.path.join(sysd, fn)))
+        if not last:
+            continue
+        d, desc = last
+        short = re.split(r"\s*\(", desc, maxsplit=1)[0].strip()
+        short = short if len(short) <= 70 else short[:70] + "…"
+        try:
+            age = (date.today() - date.fromisoformat(d)).days
+        except ValueError:
+            age = 0
+        state_ = "warn" if ("실패" in desc.split("(")[0] or age > stale) else "ok" if age == 0 else "idle"
+        rows.append({"name": name, "state": state_, "text": f"{_ago(d)}, {short}"})
+
+    if sys.platform == "win32":
+        try:
+            out = subprocess.run(["schtasks", "/query", "/tn", "통합검색_색인갱신", "/fo", "LIST", "/v"],
+                                 capture_output=True, timeout=15,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if out.returncode == 0:
+                text = out.stdout.decode("cp949", errors="ignore")
+                run = re.search(r"(?:마지막 실행 시간|Last Run Time):\s*(.+)", text)
+                res = re.search(r"(?:마지막 결과|Last Result):\s*(\S+)", text)
+                ok = bool(res) and res.group(1) in ("0", "0x0")
+                rows.append({"name": "전문검색 색인(매시)", "state": "ok" if ok else "warn",
+                             "text": f"최근 {run.group(1).strip() if run else '?'}, 결과 {res.group(1) if res else '?'}"})
+        except Exception:  # noqa: BLE001
+            pass
+    return rows
+
+
+def collect_pipeline(vault):
+    rows = []
+    t = read_text(os.path.join(vault, "05. Zotero", "NotebookLM", "_NotebookLM 대기열.md"))
+    m = re.search(r"신규\s*(\d+)편.*?미처리\s*(\d+)편.*?기준일\s*([0-9-]+)", t, re.S)
+    if m:
+        new, backlog, base = m.groups()
+        rows.append({"name": "NotebookLM 대기열", "state": "warn" if int(backlog) else "ok",
+                     "text": f"신규 {new}편, 미처리 {backlog}편 (기준일 {base}, 수동 처리 대상)",
+                     "path": "05. Zotero/NotebookLM/_NotebookLM 대기열.md"})
+    # 최근 7일 안에 들어온 문헌노트 수
+    cnt, latest = 0, []
+    ref = os.path.join(vault, "05. Zotero")
+    now = datetime.now()
+    for e in _walk(ref):
+        if not e.name.endswith(".md") or e.name.startswith("_"):
+            continue
+        try:
+            st = e.stat()
+        except OSError:
+            continue
+        born = datetime.fromtimestamp(st.st_ctime)
+        if born.year > 2000 and (now - born).days < 7:
+            cnt += 1
+            latest.append((born, e))
+    if cnt:
+        latest.sort(key=lambda x: x[0], reverse=True)
+        rows.append({"name": "최근 7일 새 문헌노트", "state": "idle", "text": f"{cnt}건",
+                     "notes": [{"name": e.name[:-3], "path": os.path.relpath(e.path, vault).replace("\\", "/"),
+                                "date": b.strftime("%m-%d")} for b, e in latest[:8]]})
+    return rows
+
+
+# ───────────── 전체 조립 ─────────────
+def collect(cfg, vault, g, day):
+    data = {
+        "date": day.isoformat(), "weekday": WD[day.weekday()], "today": date.today().isoformat(),
+        "generated": datetime.now().strftime("%H:%M:%S"),
+        "vaultName": cfg.get("obsidian_vault_name", "MyVault"),
+        "google": {"connected": g.connected(), "error": ""},
+        "events": {"today": [], "upcoming": [], "errors": []},
+        "tasks": {"today": [], "overdue": [], "upcoming": [], "nodate": [], "lists": []},
+        "horizon": int(cfg.get("horizon_days", 14)),
+    }
+    if data["google"]["connected"]:
+        try:
+            with ThreadPoolExecutor(max_workers=2) as ex:
+                fe = ex.submit(collect_calendar, g, day, data["horizon"], set(cfg.get("calendars_exclude", [])))
+                ft = ex.submit(collect_tasks, g, day)
+                data["events"] = fe.result()
+                data["tasks"] = ft.result()
+        except NotConnected as e:
+            data["google"] = {"connected": False, "error": str(e)}
+        except GoogleError as e:
+            data["google"]["error"] = str(e)
+    data["lists"] = [list_read(vault, s) for s in cfg.get("lists", [])]
+    data["projects"] = collect_projects(vault, cfg.get("projects_dir", "02. Projects"))
+    data["outputs"] = collect_outputs(vault, day, cfg.get("outputs_exclude_dirs", []),
+                                      cfg.get("outputs_exts", ["md"]))
+    data["pipeline"] = collect_pipeline(vault)
+    data["automation"] = collect_automation(vault)
+    return data

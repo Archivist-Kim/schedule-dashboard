@@ -1,0 +1,322 @@
+# -*- coding: utf-8 -*-
+"""메일 수집: A대학 웹메일(IMAP)과 지메일의 안 읽은 건수, 답장이 밀린 메일 후보.
+
+원칙
+- A대학 메일함은 항상 readonly 로 연다. 읽음 표시를 바꾸지 않는다.
+- A대학 접속은 tools/univmail_mcp_server.py 의 연결 함수를 그대로 쓴다
+  (자격 증명은 윈도우 자격 증명 관리자, 인증 실패 시 잠금 방지 대기 포함).
+- 본문은 읽지 않는다. 머리글만 본다.
+"""
+import email
+import importlib.util
+import json
+import os
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta
+from email import policy
+from email.header import decode_header, make_header
+from email.utils import getaddresses, parseaddr, parsedate_to_datetime
+
+from google_api import GoogleError
+
+GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
+GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+_FIELDS = ("(BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES "
+           "LIST-UNSUBSCRIBE PRECEDENCE AUTO-SUBMITTED)] FLAGS)")
+_BULK_LOCAL = re.compile(r"(no[-_.]?reply|do[-_.]?not[-_.]?reply|newsletter|mailer|notice|notification|"
+                         r"webmaster|bounce|marketing|news|info|admin|alert|support|help|event)", re.I)
+_RE_PREFIX = re.compile(r"^\s*(?:(?:re|fw|fwd|답장|회신|전달)\s*[:：]|\[(?:re|fw|fwd|답장|회신|전달)\])\s*", re.I)
+_MSGID = re.compile(r"<[^<>\s]+>")
+
+
+def _dec(v):
+    if not v:
+        return ""
+    try:
+        return str(make_header(decode_header(str(v))))
+    except Exception:  # noqa: BLE001
+        return str(v)
+
+
+def norm_subject(s):
+    s = _dec(s)
+    while True:
+        n = _RE_PREFIX.sub("", s, count=1)
+        if n == s:
+            break
+        s = n
+    return re.sub(r"\s+", " ", s).strip().lower()
+
+
+def _when(raw):
+    try:
+        return parsedate_to_datetime(raw).astimezone()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _addrs(*vals):
+    return {a.lower() for _, a in getaddresses([str(v) for v in vals if v]) if a}
+
+
+def is_bulk(h, me):
+    """머리글만으로 단체 발송, 자동 발송 메일을 가려낸다."""
+    name, addr = parseaddr(h.get("from", ""))
+    addr = addr.lower()
+    if not addr or addr == me:
+        return True
+    if h.get("list_unsub") or (h.get("precedence", "").lower() in ("bulk", "list", "junk")):
+        return True
+    if h.get("auto") and h["auto"].lower() != "no":
+        return True
+    if _BULK_LOCAL.search(addr.split("@")[0]):
+        return True
+    if re.match(r"\s*[\[(]?(광고|ad)[\])]", h.get("subject", ""), re.I):
+        return True
+    if me and me not in _addrs(h.get("to"), h.get("cc")):  # 숨은 참조로 받은 단체 메일
+        return True
+    return False
+
+
+def _row(box, h, link=""):
+    d = h.get("when")
+    name, addr = parseaddr(h.get("from", ""))
+    return {"box": box, "id": h.get("message_id") or f"{box}:{h.get('uid', '')}",
+            "from": name or addr, "addr": addr, "subject": h.get("subject") or "(제목 없음)",
+            "date": d.strftime("%Y-%m-%d %H:%M") if d else "",
+            "days": (date.today() - d.date()).days if d else None,
+            "unread": not h.get("seen", True), "link": link}
+
+
+# ───────────── A대학 (IMAP) ─────────────
+_univ_mod = None
+
+
+def _univ(vault):
+    global _univ_mod
+    if _univ_mod is None:
+        path = os.path.join(os.path.dirname(vault), "tools", "univmail_mcp_server.py")
+        if not os.path.isfile(path):
+            raise RuntimeError("tools/univmail_mcp_server.py 를 찾지 못했다.")
+        spec = importlib.util.spec_from_file_location("univmail_mcp_server", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _univ_mod = mod
+    return _univ_mod
+
+
+def _imap_headers(P, M, uids):
+    out = []
+    for i in range(0, len(uids), 200):
+        part = uids[i:i + 200]
+        typ, data = M.uid("FETCH", ",".join(str(u) for u in part), _FIELDS)
+        if typ != "OK" or not data:
+            continue
+        for meta, payload in P._fetch_records(data):
+            m = re.search(r"UID (\d+)", meta)
+            if not m:
+                continue
+            msg = email.message_from_bytes(payload, policy=policy.compat32)
+            flags = re.search(r"FLAGS \(([^)]*)\)", meta)
+            out.append({
+                "uid": int(m.group(1)), "seen": "\\Seen" in (flags.group(1) if flags else ""),
+                "from": _dec(msg.get("From")), "to": _dec(msg.get("To")), "cc": _dec(msg.get("Cc")),
+                "subject": _dec(msg.get("Subject")), "when": _when(msg.get("Date")),
+                "message_id": (msg.get("Message-ID") or "").strip(),
+                "refs": _MSGID.findall((msg.get("In-Reply-To") or "") + " " + (msg.get("References") or "")),
+                "list_unsub": msg.get("List-Unsubscribe") or "", "precedence": msg.get("Precedence") or "",
+                "auto": msg.get("Auto-Submitted") or "",
+            })
+    return out
+
+
+def pick_waiting(inbox, sent, me, min_days, max_days, box):
+    """받은 메일 중 답장 흔적이 없는 것을 고른다. 보낸 메일의 In-Reply-To, References 가 1차 기준이고,
+    없으면 같은 상대에게 같은 제목으로 그 뒤에 보낸 메일이 있는지를 본다."""
+    replied_ids = {r for s in sent for r in s.get("refs", [])}
+    replied_subj = {}
+    for s in sent:
+        for a in _addrs(s.get("to"), s.get("cc")):
+            k = (a, norm_subject(s.get("subject")))
+            if s.get("when") and (k not in replied_subj or s["when"] > replied_subj[k]):
+                replied_subj[k] = s["when"]
+    out = []
+    for h in inbox:
+        if not h.get("when") or is_bulk(h, me):
+            continue
+        age = (date.today() - h["when"].date()).days
+        if age < min_days or age > max_days:
+            continue
+        if h.get("message_id") and h["message_id"] in replied_ids:
+            continue
+        k = (parseaddr(h["from"])[1].lower(), norm_subject(h["subject"]))
+        if k in replied_subj and replied_subj[k] >= h["when"]:
+            continue
+        out.append(_row(box, h))
+    return out
+
+
+def _block_path(store):
+    return os.path.join(store, "univ_auth_block.json")
+
+
+def collect_univ(vault, min_days, max_days, store, force=False):
+    P = _univ(vault)
+    creds = P.get_credentials()
+    if not creds or not creds[0]:
+        return {"box": "A대학", "state": "error",
+                "error": "저장된 A대학 메일 계정이 없다. tools 폴더의 univmail-setup.bat 으로 설정한다."}
+    h = P._cred_hash(*creds)
+    # 거부된 비밀번호로는 다시 두드리지 않는다(계정 잠금 방지). 비밀번호가 바뀌거나 직접 다시 시도할 때만 푼다.
+    try:
+        with open(_block_path(store), encoding="utf-8") as f:
+            blk = json.load(f)
+    except (OSError, ValueError):
+        blk = {}
+    if blk.get("h") == h and not force:
+        return {"box": "A대학", "state": "blocked", "error": blk.get("msg", ""), "since": blk.get("d", "")}
+    try:
+        M, cfg = P.connect_imap()
+    except Exception as e:  # noqa: BLE001
+        if P._auth_looks_wrong(e):
+            os.makedirs(store, exist_ok=True)
+            with open(_block_path(store), "w", encoding="utf-8") as f:
+                json.dump({"h": h, "msg": str(e)[:200], "d": date.today().isoformat()}, f, ensure_ascii=False)
+            return {"box": "A대학", "state": "blocked", "error": str(e)[:200], "since": date.today().isoformat()}
+        raise
+    try:
+        os.remove(_block_path(store))
+    except OSError:
+        pass
+    me = (cfg.get("address") or "").lower()
+    try:
+        M.select("INBOX", readonly=True)
+        unseen = len(P.search_uids(M, unread_only=True))
+        inbox = _imap_headers(P, M, P.search_uids(M, since_days=max_days))
+        M.select(P._quote(P.find_special(M, "sent")), readonly=True)
+        sent = _imap_headers(P, M, P.search_uids(M, since_days=max_days + 1))
+    finally:
+        try:
+            M.logout()
+        except Exception:  # noqa: BLE001
+            pass
+    recent_unread = sorted((x for x in inbox if not x["seen"] and x["when"]),
+                           key=lambda x: x["when"], reverse=True)
+    return {"box": "A대학", "state": "ok", "unread": unseen,
+            "unreadRecent": [_row("A대학", x) for x in recent_unread[:10]],
+            "waiting": pick_waiting(inbox, sent, me, min_days, max_days, "A대학")}
+
+
+# ───────────── 지메일 (API) ─────────────
+def _g_headers(msg):
+    hd = {x["name"].lower(): x["value"] for x in msg.get("payload", {}).get("headers", [])}
+    labels = msg.get("labelIds", [])
+    when = None
+    try:
+        when = datetime.fromtimestamp(int(msg["internalDate"]) / 1000).astimezone()
+    except (KeyError, ValueError):
+        pass
+    return {"uid": msg.get("id"), "seen": "UNREAD" not in labels, "sent": "SENT" in labels,
+            "from": _dec(hd.get("from")), "to": _dec(hd.get("to")), "cc": _dec(hd.get("cc")),
+            "subject": _dec(hd.get("subject")), "when": when,
+            "message_id": (hd.get("message-id") or "").strip(),
+            "list_unsub": hd.get("list-unsubscribe", ""), "precedence": hd.get("precedence", ""),
+            "auto": hd.get("auto-submitted", "")}
+
+
+_G_META = [("format", "metadata")] + [("metadataHeaders", h) for h in
+                                      ("From", "To", "Cc", "Subject", "Message-ID", "List-Unsubscribe",
+                                       "Precedence", "Auto-Submitted")]
+
+
+def collect_gmail(g, min_days, max_days):
+    if not g.connected():
+        return {"box": "Gmail", "state": "noauth"}
+    if GMAIL_SCOPE not in g.scopes():
+        return {"box": "Gmail", "state": "noscope"}
+    me = g.api("GET", GMAIL + "/profile").get("emailAddress", "").lower()
+    unread = g.api("GET", GMAIL + "/labels/INBOX").get("threadsUnread", 0)
+    skip = "-category:promotions -category:social -category:forums"
+    ul = g.api("GET", GMAIL + "/messages", {"q": f"in:inbox is:unread newer_than:{max_days}d {skip}",
+                                             "maxResults": 10}).get("messages", [])
+    tl = g.api("GET", GMAIL + "/threads", {
+        "q": f"in:inbox -from:me older_than:{min_days}d newer_than:{max_days}d {skip} -category:updates",
+        "maxResults": 40}).get("threads", [])
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        umsgs = list(ex.map(lambda m: g.api("GET", GMAIL + "/messages/" + m["id"], _G_META), ul))
+        threads = list(ex.map(lambda t: g.api("GET", GMAIL + "/threads/" + t["id"], _G_META), tl))
+    link = "https://mail.google.com/mail/u/0/#inbox/"
+    unread_rows = [_row("Gmail", _g_headers(m), link + m.get("threadId", "")) for m in umsgs]
+    waiting = []
+    for th in threads:
+        msgs = [_g_headers(m) for m in th.get("messages", [])]
+        msgs = [m for m in msgs if m["when"]]
+        if not msgs:
+            continue
+        last = max(msgs, key=lambda m: m["when"])
+        if last["sent"] or parseaddr(last["from"])[1].lower() == me:
+            continue  # 마지막 말을 내가 했다
+        if is_bulk(last, me):
+            continue
+        age = (date.today() - last["when"].date()).days
+        if age < min_days or age > max_days:
+            continue
+        waiting.append(_row("Gmail", last, link + th["id"]))
+    return {"box": "Gmail", "state": "ok", "unread": unread, "unreadRecent": unread_rows, "waiting": waiting}
+
+
+# ───────────── 넘긴 메일 기록 ─────────────
+def _dismiss_path(here):
+    return os.path.join(here, "dismissed.json")
+
+
+def load_dismissed(here):
+    try:
+        with open(_dismiss_path(here), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def dismiss(here, mid):
+    d = load_dismissed(here)
+    cut = (date.today() - timedelta(days=60)).isoformat()
+    d = {k: v for k, v in d.items() if v >= cut}
+    d[mid] = date.today().isoformat()
+    tmp = _dismiss_path(here) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=0)
+    os.replace(tmp, _dismiss_path(here))
+
+
+# ───────────── 조립 ─────────────
+def collect(cfg, vault, g, here, store, univ_retry=False):
+    mc = cfg.get("mail", {})
+    lo, hi = int(mc.get("reply_min_days", 2)), int(mc.get("reply_max_days", 14))
+
+    def safe(box, fn):
+        t0 = time.time()
+        try:
+            r = fn()
+        except GoogleError as e:
+            r = {"box": box, "state": "error", "error": str(e)}
+        except Exception as e:  # noqa: BLE001  서버 점검, 인증 대기 등
+            r = {"box": box, "state": "error", "error": str(e)[:300]}
+        r["sec"] = round(time.time() - t0, 1)
+        return r
+
+    jobs = []
+    if mc.get("univ", True):
+        jobs.append(("A대학", lambda: collect_univ(vault, lo, hi, store, univ_retry)))
+    if mc.get("gmail", True):
+        jobs.append(("Gmail", lambda: collect_gmail(g, lo, hi)))
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        boxes = list(ex.map(lambda j: safe(*j), jobs))
+    gone = load_dismissed(here)
+    waiting = [w for b in boxes for w in b.get("waiting", []) if w["id"] not in gone]
+    waiting.sort(key=lambda w: w["date"])
+    return {"generated": datetime.now().strftime("%H:%M:%S"), "minDays": lo, "maxDays": hi,
+            "boxes": [{k: v for k, v in b.items() if k != "waiting"} for b in boxes],
+            "waiting": waiting}
