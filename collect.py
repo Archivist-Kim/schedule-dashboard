@@ -84,6 +84,17 @@ def collect_calendar(g, day, horizon, exclude):
 
 
 # ───────────── 구글 태스크 ─────────────
+def _local_day(stamp):
+    """구글이 준 완료 시각(UTC)을 이곳 날짜로 바꾼다."""
+    if not stamp:
+        return ""
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(local_tz()).date().isoformat()
+    except ValueError:
+        return stamp[:10]
+
+
+
 def collect_tasks(g, day):
     tz = local_tz()
     since = datetime.combine(day, dtime.min, tz).isoformat()
@@ -105,6 +116,7 @@ def collect_tasks(g, day):
                     "title": t["title"].strip(), "notes": (t.get("notes") or "")[:300],
                     "due": (t.get("due") or "")[:10],
                     "done": t.get("status") == "completed",
+                    "completed": _local_day(t.get("completed")),
                     "sub": bool(t.get("parent")), "link": t.get("webViewLink", ""),
                     "pos": t.get("position", ""),
                 })

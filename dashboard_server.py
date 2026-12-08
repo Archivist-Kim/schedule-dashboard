@@ -18,6 +18,7 @@ sys.path.insert(0, HERE)
 
 import collect  # noqa: E402
 import mail  # noqa: E402
+import snapshot  # noqa: E402
 from google_api import Google, GoogleError  # noqa: E402
 
 with open(os.path.join(HERE, "config.json"), encoding="utf-8") as _f:
@@ -76,6 +77,24 @@ def get_mail(refresh=False, univ_retry=False):
         _mail["data"] = mail.collect(CONFIG, VAULT, G, HERE, STORE, univ_retry)
         _mail["ts"] = time.time()
         return _mail["data"]
+
+
+_auto_done = set()
+
+
+def auto_snapshot_yesterday():
+    """어제 일일노트에 대시보드 기록이 없으면 한 번 남긴다. 하루에 한 번만 시도한다."""
+    if not CONFIG.get("snapshot", {}).get("auto_yesterday", True):
+        return
+    y = date.today() - timedelta(days=1)
+    if y in _auto_done:
+        return
+    _auto_done.add(y)
+    try:
+        if G.connected() and not snapshot.has_block(CONFIG, VAULT, y):
+            snapshot.take(CONFIG, VAULT, G, y)
+    except Exception:  # noqa: BLE001  기록 실패가 화면을 막지 않게 한다
+        pass
 
 
 def drop_cache():
@@ -154,6 +173,8 @@ class H(BaseHTTPRequestHandler):
                     return self._send(200, f.read(), "text/html; charset=utf-8")
             if u.path == "/api/data":
                 day = parse_day(q.get("date", [""])[0])
+                if day == date.today():
+                    threading.Thread(target=auto_snapshot_yesterday, daemon=True).start()
                 return self._send(200, get_data(day, refresh=q.get("refresh", ["0"])[0] == "1"))
             if u.path == "/api/mail":
                 return self._send(200, get_mail(refresh=q.get("refresh", ["0"])[0] == "1",
@@ -195,6 +216,9 @@ class H(BaseHTTPRequestHandler):
         try:
             if path == "/api/task/toggle":
                 G.task_set_done(str(body["list"]), str(body["id"]), bool(body["done"]))
+            elif path == "/api/snapshot":
+                r = snapshot.take(CONFIG, VAULT, G, parse_day(body.get("date")))
+                return self._send(200, dict(r, ok=True))
             elif path == "/api/task/update":
                 title = " ".join(str(body.get("title", "")).split())
                 if not title:

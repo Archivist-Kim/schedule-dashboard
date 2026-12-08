@@ -135,6 +135,7 @@ summary small{font-weight:500;color:var(--muted);font-size:12px}
     <input type="date" id="pick" aria-label="날짜 선택">
     <button class="btn" id="refresh">일정 갱신</button>
     <button class="btn" id="hideDone">완료 숨김</button>
+    <button class="btn" id="snap" title="보고 있는 날의 일정, 마친 일, 손댄 문서를 일일노트에 기록한다">일일노트 기록</button>
   </div>
   <div id="banner"></div>
   <div id="content"></div>
@@ -482,6 +483,15 @@ $("#today").onclick = () => go(iso(new Date()));
 $("#pick").onchange = e => e.target.value && go(e.target.value);
 $("#refresh").onclick = () => { load(true); loadMail(true); };
 $("#hideDone").onclick = () => { S.hideDone = !S.hideDone; try { localStorage.setItem("hideDone", S.hideDone ? "1" : "0"); } catch (e) {} render(); };
+$("#snap").onclick = async () => {
+  const b = $("#snap"); b.disabled = true;
+  try {
+    const r = await post("/api/snapshot", { date: S.date });
+    toast((r.created ? "일일노트를 만들어 기록했다: " : "일일노트의 대시보드 기록을 갱신했다: ") + r.path);
+    location.href = "obsidian://open?vault=" + encodeURIComponent(S.data.vaultName) + "&file=" + encodeURIComponent(r.path.replace(/\.md$/i, ""));
+  } catch (er) { toast(er.message); }
+  finally { b.disabled = false; }
+};
 $("#calPrev").onclick = () => { S.calMonth = new Date(S.calMonth.getFullYear(), S.calMonth.getMonth()-1, 1); renderSide(); };
 $("#calNext").onclick = () => { S.calMonth = new Date(S.calMonth.getFullYear(), S.calMonth.getMonth()+1, 1); renderSide(); };
 document.addEventListener("visibilitychange", () => { if (!document.hidden && S.data && !S.editing) { load(false); loadMail(false); } });

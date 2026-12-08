@@ -11,6 +11,8 @@
   "calendars_exclude": [],
   "default_tasklist": "",
   "projects_dir": "02. Projects",
+  "daily_notes_dir": "07. Area/Daily Notes",
+  "snapshot": { "auto_yesterday": true },
   "mail": { "univ": true, "gmail": true, "reply_min_days": 2, "reply_max_days": 14 },
   "lists": [
     { "id": "contacts", "title": "연락할 사람", "file": "07. Area/Schedule/대시보드 - 연락할 사람.md" },

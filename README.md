@@ -50,3 +50,11 @@
 - A대학 접속은 볼트 옆 `tools/univmail_mcp_server.py`의 연결 함수와 저장된 앱 비밀번호를 그대로 쓴다. 비밀번호가 거부되면 `%LOCALAPPDATA%\일정대시보드\univ_auth_block.json`에 기록하고, 비밀번호를 바꾸거나 화면에서 "다시 시도"를 누르기 전에는 서버에 접속하지 않는다(계정 잠금 방지).
 - 지메일은 `gmail.readonly` 권한이 따로 필요하다. 화면의 "지메일 권한 추가"로 한 번 더 로그인한다. 구글 클라우드 프로젝트에 Gmail API가 켜져 있어야 한다.
 - 메일은 10분 동안 캐시한다. "일정 갱신"을 누르면 새로 읽는다.
+
+## 일일노트 기록과 디스코드 보고 (4단계)
+
+- `snapshot.py`가 하루의 일정, 마친 일과 남은 일, 손댄 문서를 일일노트(`07. Area/Daily Notes/YYYY-MM-DD.md`)에 기록한다. 노트가 없으면 만들고, 있으면 `%%DASH-START%%`와 `%%DASH-END%%` 사이만 바꾼다. 메모 등 다른 글은 건드리지 않는다.
+- 기록되는 때: 화면의 "일일노트 기록" 단추를 누를 때(보고 있는 날짜), 그리고 대시보드를 열었는데 어제 노트에 기록이 없을 때(자동, 하루 한 번). 자동 기록은 `config.json`의 `snapshot.auto_yesterday`를 `false`로 바꾸면 꺼진다.
+- 명령줄: `python snapshot.py`(오늘), `--yesterday`, `--date 2026-12-08`, `--brief`(디스코드용 요약만 출력).
+- 구글 태스크의 체크 상태는 기록 시점의 사본이다. 일일노트에서 체크해도 구글에 반영되지 않는다.
+- 디스코드 일일 보고(`00. System/discord/daily_report.py`)가 `snapshot.build_brief`를 불러 오늘 일정과 할 일 요약을 보고 끝에 붙인다. 보고를 돌리는 기기에서 대시보드의 구글 연결이 되어 있어야 한다. `.env.report`에 `SCHEDULE_BRIEF=off`를 적으면 뺀다.
