@@ -1,4 +1,5 @@
 {
+  "quick": [],
   "app_name": "일정 대시보드",
   "port": 8766,
   "comment": "vault.machines 에 컴퓨터 이름별 볼트 경로를 적으면 그 값이 우선한다. 비워 두면 흔한 iCloud 위치를 자동으로 찾는다.",

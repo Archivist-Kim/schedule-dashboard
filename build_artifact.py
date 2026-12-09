@@ -427,6 +427,9 @@ EDITS = [
     ('const r = await fetch("/api/mail"',
      'const r = await bridgeFetch("/api/mail"', 1),
 
+    ('const r = await fetch("/api/quick/icons");',
+     'const r = await bridgeFetch("/api/quick/icons");', 1),
+
     ('if (/\\.md$/i.test(p)) location.href = "obsidian://open?vault=" + encodeURIComponent(S.data.vaultName) + "&file=" + encodeURIComponent(p.replace(/\\.md$/i, ""));',
      'if (/\\.md$/i.test(p)) openObsidian(p.replace(/\\.md$/i, ""));', 1),
 
@@ -438,6 +441,9 @@ EDITS = [
 
     ('href="/auth/start?gmail=1"',
      'href="http://127.0.0.1:%d/auth/start?gmail=1"' % PORT, 1),
+
+    ('href="/auth/start?cal=1"',
+     'href="http://127.0.0.1:%d/auth/start?cal=1"' % PORT, 1),
 
     ('href="/auth/start"',
      'href="http://127.0.0.1:%d/auth/start"' % PORT, 1),

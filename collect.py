@@ -7,7 +7,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time as dtime, timedelta
 
-from google_api import GoogleError, NotConnected
+from google_api import CAL_EVENTS, GoogleError, NotConnected
 
 WD = "월화수목금토일"
 
@@ -32,6 +32,10 @@ def _event_row(ev, cal, tz):
         "cal": cal.get("summaryOverride") or cal.get("summary", ""),
         "color": cal.get("backgroundColor", ""),
         "location": ev.get("location", ""), "link": ev.get("htmlLink", ""),
+        # 고칠 수 있는지. 읽기 전용으로 받아 보는 달력(생일, 공유받은 것)은 뺀다.
+        "calId": cal.get("id", ""),
+        "canEdit": cal.get("accessRole") in ("owner", "writer"),
+        "repeat": bool(ev.get("recurringEventId")),
     }
     if "date" in s:
         row.update(allDay=True, start=s["date"], end=e.get("date", s["date"]), time="", endTime="")
@@ -80,7 +84,12 @@ def collect_calendar(g, day, horizon, exclude):
     today = [r for r in rows if r["start"] <= d < r["end"]]
     today.sort(key=lambda r: (not r["allDay"], r["time"], r["title"]))
     upcoming = [r for r in rows if r["start"] > d]
-    return {"today": today, "upcoming": upcoming, "errors": errors}
+    # 일정을 새로 넣을 수 있는 달력만 추려 보낸다. 읽기 전용(공휴일, 달의 위상)은 뺀다.
+    writable = [{"id": c["id"], "name": c.get("summaryOverride") or c.get("summary", ""),
+                 "color": c.get("backgroundColor", ""), "primary": bool(c.get("primary"))}
+                for c in cals if c.get("accessRole") in ("owner", "writer")]
+    writable.sort(key=lambda c: (not c["primary"], c["name"]))
+    return {"today": today, "upcoming": upcoming, "errors": errors, "cals": writable}
 
 
 # ───────────── 구글 태스크 ─────────────
@@ -492,8 +501,9 @@ def collect(cfg, vault, g, day):
         "date": day.isoformat(), "weekday": WD[day.weekday()], "today": date.today().isoformat(),
         "generated": datetime.now().strftime("%H:%M:%S"),
         "vaultName": cfg.get("obsidian_vault_name", "MyVault"),
-        "google": {"connected": g.connected(), "error": ""},
-        "events": {"today": [], "upcoming": [], "errors": []},
+        "google": {"connected": g.connected(), "error": "",
+                   "canEditEvents": CAL_EVENTS in g.scopes()},
+        "events": {"today": [], "upcoming": [], "errors": [], "cals": []},
         "tasks": {"today": [], "overdue": [], "upcoming": [], "nodate": [], "lists": []},
         "horizon": int(cfg.get("horizon_days", 14)),
     }
@@ -505,10 +515,13 @@ def collect(cfg, vault, g, day):
                 data["events"] = fe.result()
                 data["tasks"] = ft.result()
         except NotConnected as e:
-            data["google"] = {"connected": False, "error": str(e)}
+            data["google"] = {"connected": False, "error": str(e), "canEditEvents": False}
         except GoogleError as e:
             data["google"]["error"] = str(e)
     data["alarm"] = cfg.get("alarm", {})
+    # 빠른 실행. 실제 경로는 서버만 안다. 화면에는 이름과 아이콘만 준다.
+    data["quick"] = [{"name": q.get("name", ""), "icon": q.get("icon", "")}
+                     for q in cfg.get("quick", [])]
     data["lists"] = [list_read(vault, s) for s in cfg.get("lists", [])]
     data["projects"] = collect_projects(vault, cfg.get("projects_dir", "02. Projects"))
     data["outputs"] = collect_outputs(vault, day, cfg.get("outputs_exclude_dirs", []),

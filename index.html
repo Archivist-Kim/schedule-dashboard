@@ -64,7 +64,9 @@ summary::-webkit-details-marker{display:none}
 summary::before{content:"›";color:var(--faint);display:inline-block;transition:transform .15s;width:10px}
 details[open]>summary::before{transform:rotate(90deg)}
 summary small{font-weight:500;color:var(--muted);font-size:12px}
-.body{padding:0 2px 14px 20px}
+/* 오른쪽에 수정, 삭제 단추가 들어갈 자리를 일괄로 비워 둔다.
+   단추가 없는 줄까지 같은 선에서 끝나게 하려는 것이다. */
+.body{padding:0 90px 14px 20px}
 .empty{color:var(--faint);font-size:12px;padding:2px 0 6px}
 .row{display:flex;gap:10px;align-items:baseline;padding:4px 0}
 .row .t{flex:1;min-width:0;overflow-wrap:anywhere}
@@ -80,6 +82,9 @@ summary small{font-weight:500;color:var(--muted);font-size:12px}
 .late{color:var(--accent)}
 .add{display:flex;gap:8px;margin:6px 0 10px}
 .add{flex-wrap:wrap}
+/* 일정 추가 칸은 고를 것이 많다. 제목을 윗줄에 두고 나머지를 아랫줄에 모은다. */
+.add.ev input[name=text]{flex:1 0 100%}
+.add.ev{row-gap:6px}
 .add input[type=date],.add input[type=time]{flex:none;padding:6px 8px}
 .add select{flex:none;background:var(--field);border:1px solid var(--line);border-radius:8px;
   padding:6px 8px;color:var(--text);font:inherit;max-width:130px}
@@ -117,16 +122,52 @@ a.tag:hover{color:var(--accent);border-color:var(--accent)}
 .boxline{margin:8px 0 2px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
 .boxline b{font-variant-numeric:tabular-nums}
 .note{color:var(--muted);font-size:12px;margin:2px 0 8px}
-.acts{display:flex;gap:4px;flex:none;opacity:0;transition:opacity .12s}
+.acts{display:flex;gap:4px;flex:none;justify-content:flex-end;opacity:0;transition:opacity .12s;
+  width:78px;margin-right:-88px}  /* 폭 78 + 사이 10 = 비워 둔 90 과 맞물린다 */
 .row:hover .acts,.row:focus-within .acts{opacity:1}
 @media (hover:none){.acts{opacity:1}}
+.acts.ghost{visibility:hidden}  /* 자리만 차지한다 */
 .add.edit{margin:4px 0}
+/* 오른쪽 끝 빠른 실행 띠. 평소에는 숨어 있다가 오른쪽 가장자리에 마우스를 대면 나온다. */
+.dockzone{position:fixed;right:0;top:0;bottom:0;width:16px;z-index:30}
+.dock{position:fixed;right:4px;top:50%;z-index:31;
+  height:auto;overflow:visible;border-right:0;
+  display:flex;flex-direction:column;align-items:center;gap:5px;padding:6px;
+  border:1px solid var(--line);border-radius:16px;background:var(--panel);
+  box-shadow:0 8px 28px rgba(0,0,0,.14);
+  transform:translateY(-50%) translateX(calc(100% + 18px));opacity:0;
+  transition:transform .18s ease,opacity .18s ease}
+.dockzone:hover + .dock,.dock:hover,.dock:has(:focus-visible),.dock.on{
+  transform:translateY(-50%) translateX(0);opacity:1}
+.dock button{background:none;border:1px solid transparent;border-radius:12px;padding:4px;cursor:pointer;line-height:0}
+.dock button:hover{background:var(--bg);border-color:var(--line)}
+.dock button:active{transform:scale(.94)}
+.dock img{width:28px;height:28px;display:block}
+.dock .ph{width:28px;height:28px;display:block;border-radius:7px;background:var(--line)}
+/* 띠가 나와 있는 동안에는 줄의 수정·삭제 단추를 거둔다. 겹쳐서 가리지 않게 한다. */
+body:has(.dockzone:hover) .row .acts,
+body:has(.dock:hover) .row .acts,
+body:has(.dock.on) .row .acts{opacity:0;pointer-events:none}
+.dock .plus{width:38px;height:28px;font-size:19px;color:var(--muted);line-height:1;
+  border-top:1px solid var(--line);border-radius:0;margin-top:2px;padding-top:6px}
+.dock .plus:hover{color:var(--text);background:none;border-color:transparent;border-top-color:var(--line)}
+.dock .pick{position:absolute;right:calc(100% + 10px);bottom:6px;display:none;
+  flex-direction:column;gap:4px;padding:6px;border:1px solid var(--line);
+  border-radius:12px;background:var(--panel);box-shadow:0 8px 28px rgba(0,0,0,.14);white-space:nowrap}
+.dock .pick.on{display:flex}
+.dock .pick button{border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:13px;line-height:1.2}
 .toast{position:fixed;right:20px;bottom:20px;background:var(--text);color:var(--bg);padding:10px 14px;border-radius:8px;font-size:13px;max-width:420px;display:none}
 .hide-done .row.done{display:none}
 @media (max-width:820px){
   body{grid-template-columns:1fr}
   aside{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line)}
   main{height:auto;padding:0 16px 16px}
+  .dock{flex-direction:row;right:8px;top:auto;bottom:8px;
+    transform:translateY(calc(100% + 18px))}
+  .dockzone:hover + .dock,.dock:hover,.dock:has(:focus-visible),.dock.on{transform:none}
+  .dock .plus{width:28px;height:38px;border-top:0;border-left:1px solid var(--line);
+    margin:0 0 0 2px;padding:0 0 0 6px}
+  .dock .pick{right:0;bottom:calc(100% + 10px)}
   .bar{margin:0 -16px 6px;padding:16px 16px 12px}
   .nav{display:none}
   .name{width:120px}
@@ -157,6 +198,8 @@ a.tag:hover{color:var(--accent);border-color:var(--accent)}
   <div id="banner"></div>
   <div id="content"></div>
 </main>
+<div class="dockzone" id="dockzone"></div>
+<aside class="dock" id="dock" aria-label="빠른 실행"></aside>
 <div class="toast" id="toast"></div>
 <script>
 "use strict";
@@ -169,7 +212,7 @@ const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate()+n); return
 const diffDays = (a, b) => Math.round((parse(a) - parse(b)) / 86400000);
 const md = s => { const d = parse(s); return (d.getMonth()+1) + "/" + d.getDate() + " " + WD[d.getDay()]; };
 
-const S = { date: iso(new Date()), data: null, mail: null, mailBusy: false, calMonth: null, hideDone: false, busy: false, addList: "" };
+const S = { icons: {}, date: iso(new Date()), data: null, mail: null, mailBusy: false, calMonth: null, hideDone: false, busy: false, addList: "", addCal: "" };
 /* 설정을 읽고 쓰는 통로. 기본은 이 기기의 localStorage 다.
    아티팩트판은 여기에 아티팩트 서버 저장을 덧대 기기끼리 맞춘다. */
 const Prefs = {
@@ -177,7 +220,7 @@ const Prefs = {
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
 };
 try { S.hideDone = Prefs.get("hideDone") === "1"; } catch (e) {}
-try { S.addList = Prefs.get("addList") || ""; } catch (e) {}
+try { S.addList = Prefs.get("addList") || ""; S.addCal = Prefs.get("addCal") || ""; } catch (e) {}
 const openState = {};
 try { Object.assign(openState, JSON.parse(Prefs.get("openState") || "{}")); } catch (e) {}
 
@@ -281,9 +324,38 @@ function renderSide() {
 function evRow(e, showDate) {
   const t = e.allDay ? "종일" : e.time + (e.endTime ? " ~ " + e.endTime : "");
   const span = e.allDay && diffDays(e.end, e.start) > 1 ? " (" + md(addDays(e.end, -1)) + "까지)" : "";
+  /* 고칠 수 있는 달력이고 권한도 받았을 때만 단추를 보인다 */
+  const acts = (e.canEdit && S.data.google.canEditEvents)
+    ? '<span class="acts"><button class="mini" data-ev-edit="' + esc(e.id) + '">수정</button>' +
+      '<button class="mini" data-ev-del="' + esc(e.id) + '" title="구글 캘린더 휴지통으로 보낸다">삭제</button></span>'
+    /* 단추가 없는 줄도 같은 자리를 비워 둔다. 달력 이름의 끝이 들쭉날쭉하지 않게 한다 */
+    : '<span class="acts ghost" aria-hidden="true"><button class="mini" tabindex="-1">수정</button>' +
+      '<button class="mini" tabindex="-1">삭제</button></span>';
   return '<div class="row"><span class="time">' + esc(t) + '</span><span class="dot" style="background:' + esc(e.color) + '"></span>' +
     '<span class="t">' + (e.link ? '<a class="lnk" target="_blank" rel="noopener" href="' + esc(e.link) + '">' + esc(e.title) + "</a>" : esc(e.title)) + esc(span) +
-    (e.location ? ' <span class="m">' + esc(e.location) + "</span>" : "") + '</span><span class="m">' + esc(e.cal) + "</span></div>";
+    (e.repeat ? ' <span class="m" title="반복 일정이다. 고치거나 지우면 이 날 하나만 바뀐다">반복</span>' : "") +
+    (e.location ? ' <span class="m">' + esc(e.location) + "</span>" : "") + '</span><span class="m">' + esc(e.cal) + "</span>" + acts + "</div>";
+}
+function findEvent(id) {
+  const E = S.data.events;
+  return [...E.today, ...E.upcoming].find(x => x.id === id);
+}
+/* 일정 고치기 칸. 종일 일정은 시간 칸을 비워 두면 종일로 남는다. */
+function evEditForm(e) {
+  return '<form class="add edit" data-ev-save="' + esc(e.id) + '" data-cal="' + esc(e.calId) + '">' +
+    '<input name="title" value="' + esc(e.title) + '" autocomplete="off">' +
+    '<input type="date" name="date" value="' + esc(e.start) + '" aria-label="날짜" title="날짜">' +
+    '<input type="time" name="time" value="' + esc(e.time) + '" aria-label="시작 시간" title="시작 시간(비우면 종일 일정)">' +
+    '<input type="time" name="endTime" value="' + esc(e.endTime) + '" aria-label="끝 시간" title="끝 시간">' +
+    '<button class="btn">저장</button><button type="button" class="btn" data-ev-cancel="1">취소</button></form>';
+}
+/* 일정을 고칠 권한이 아직 없을 때 받는 길을 보여 준다 */
+function calEditLink() {
+  const D = S.data;
+  if (!D.google.connected || D.google.canEditEvents) return "";
+  if (![...D.events.today, ...D.events.upcoming].some(x => x.canEdit)) return "";
+  return ' <a class="mini" href="/auth/start?cal=1" style="text-decoration:none"' +
+    ' title="일정을 고치고 지울 권한을 더 받는다. 구글 로그인 화면이 한 번 더 뜬다">일정 수정 권한 추가</a>';
 }
 // 구글 태스크 API는 시간을 주지 않는다. 제목에 적어 둔 시간 표기를 읽는다.
 // 새로 쓸 때는 제목 뒤에 "(14:00)" 으로 붙인다. 구글 태스크 앱에서 제목이 먼저 보이게 하려는 것이다.
@@ -414,6 +486,23 @@ function listSelect() {
     ls.map(l => '<option value="' + esc(l.id) + '"' + (l.id === S.addList ? " selected" : "") +
       ">" + esc(l.title) + "</option>").join("") + "</select>";
 }
+/* 일정을 넣을 달력을 고르는 칸. 구글 캘린더에서 쓸 수 있는 달력만 나온다. */
+function calSelect() {
+  const cs = (S.data && S.data.events.cals) || [];
+  if (!cs.length) return "";
+  const cur = cs.some(c => c.id === S.addCal) ? S.addCal : cs[0].id;
+  return '<select name="cal" aria-label="넣을 달력" title="어느 달력에 넣을지 고른다">' +
+    cs.map(c => '<option value="' + esc(c.id) + '"' + (c.id === cur ? " selected" : "") +
+      ">" + esc(c.name) + "</option>").join("") + "</select>";
+}
+/* 일정 추가 칸. 시간을 비우면 종일 일정으로 들어간다. */
+const evBox = () => (S.data.events.cals || []).length
+  ? '<form class="add ev" data-add="event"><input name="text" placeholder="일정 추가 (시간을 비우면 종일)" autocomplete="off">' +
+    calSelect() + '<input type="date" name="date" value="' + esc(S.date) + '" aria-label="날짜" title="날짜">' +
+    '<input type="time" name="time" aria-label="시작 시간(선택)" title="시작 시간. 비우면 종일 일정이다">' +
+    '<input type="time" name="endTime" aria-label="끝 시간(선택)" title="끝 시간. 비우면 시작 시간과 같게 둔다">' +
+    '<button class="btn">추가</button></form>'
+  : "";
 const addBox = (kind, ph, due) => '<form class="add" data-add="' + kind + '"><input name="text" placeholder="' + esc(ph) + '" autocomplete="off">' +
   (due === undefined ? "" : listSelect() + '<input type="date" name="due" value="' + esc(due) + '" aria-label="기한 날짜" title="기한 날짜"><input type="time" name="time" aria-label="시간(선택)" title="시간(선택)">') +
   '<button class="btn">추가</button></form>';
@@ -426,10 +515,39 @@ function section(id, title, info, body) {
   return '<details id="' + id + '"' + (open ? " open" : "") + "><summary>" + esc(title) + " <small>" + info + '</small></summary><div class="body">' + body + "</div></details>";
 }
 
+/* 오른쪽 띠를 그린다. 목록은 config.json 의 quick 에서 온다. */
+function renderDock() {
+  const qs = (S.data && S.data.quick) || [];
+  if (qs.length && !Object.keys(S.icons).length) loadIcons();
+  $("#dock").innerHTML = qs.map((q, i) =>
+    '<button data-quick="' + i + '" title="' + esc(q.name) + ' (지우려면 오른쪽 단추)" aria-label="' + esc(q.name) + '">' +
+    (S.icons[q.icon] ? '<img src="' + esc(S.icons[q.icon]) + '" alt="">' : '<span class="ph"></span>') +
+    '</button>').join("") +
+    '<button class="plus" id="quickPlus" title="프로그램이나 폴더를 더한다" aria-label="빠른 실행 더하기">+</button>' +
+    '<div class="pick" id="quickPick"><button data-pick="file">프로그램 고르기</button>' +
+    '<button data-pick="dir">폴더 고르기</button></div>';
+}
+/* 아이콘 그림을 한 번에 받아 둔다. 앱판에서도 같은 길로 읽히게 하려는 것이다. */
+let iconsBusy = false;
+async function loadIcons() {
+  if (iconsBusy) return;
+  iconsBusy = true;
+  try {
+    const r = await fetch("/api/quick/icons");
+    const j = await r.json();
+    S.icons = (j && !j.error) ? j : {};
+    if (S.data && Object.keys(S.icons).length) renderDock();
+  } catch (e) { /* 그림이 없어도 나머지는 돈다 */ }
+  finally { iconsBusy = false; }
+}
+/* 고르는 창이 떠 있는 동안 띠가 숨지 않게 붙들어 둔다 */
+function dockHold(on) { $("#dock").classList.toggle("on", !!on); }
+
 /* ── 본문 ── */
 function render() {
   const D = S.data, G = D.google.connected, T = D.tasks, E = D.events;
   renderSide();
+  renderDock();
   document.body.classList.toggle("hide-done", S.hideDone);
   $("#hideDone").classList.toggle("on", S.hideDone);
 
@@ -443,9 +561,19 @@ function render() {
   const isToday = S.date === D.today, dayWord = isToday ? "오늘" : md(S.date);
   const groups = [];
 
+  /* 다가오는 일정: 보고 있는 날의 다음 날. 오늘부터 이어지는 여러 날짜리 일정도 함께 잡는다. */
+  const tmr = addDays(S.date, 1);
+  const tmrEv = [...E.today, ...E.upcoming]
+    .filter(e => e.start <= tmr && tmr < e.end)
+    .sort((a, b) => (a.allDay === b.allDay ? 0 : (a.allDay ? -1 : 1))
+      || a.time.localeCompare(b.time) || a.title.localeCompare(b.title));
+
   // 오늘
   groups.push(["오늘", [
-    ["s-ev", dayWord + " 일정", E.today.length + "건", need || (E.today.map(e => evRow(e)).join("") || empty("일정 없음"))],
+    ["s-ev", dayWord + " 일정", E.today.length + "건" + calEditLink(),
+      (G ? evBox() : "") + (need || (E.today.map(e => evRow(e)).join("") || empty("일정 없음")))],
+    ["s-next", "다가오는 일정", (isToday ? "내일 " : "") + md(tmr) + ", " + tmrEv.length + "건",
+      need || (tmrEv.map(e => evRow(e)).join("") || empty("일정 없음"))],
     ["s-td", dayWord + " 할 일", countOf(T.today), (G ? addBox("task-today", "할 일 추가 (날짜와 시간은 오른쪽에서 바꾼다)", S.date) : "") + (need || T.today.map(t => taskRow(t, "today")).join("") || empty("비어 있음")), left(T.today)],
     ["s-over", "지난 할 일", left(T.overdue) + "건", need || T.overdue.map(t => taskRow(t)).join("") || empty("밀린 일 없음"), left(T.overdue), true],
   ]]);
@@ -555,6 +683,45 @@ document.addEventListener("click", e => {
     const id = dm.dataset.dismiss;
     return post("/api/mail/dismiss", { id }).then(() => { S.mail.waiting = S.mail.waiting.filter(w => w.id !== id); render(); }).catch(er => toast(er.message));
   }
+  if (e.target.closest("#quickPlus")) { $("#quickPick").classList.toggle("on"); return; }
+  if (!e.target.closest("#dock")) $("#quickPick").classList.remove("on");
+  const pk = e.target.closest("[data-pick]");
+  if (pk) {
+    $("#quickPick").classList.remove("on");
+    dockHold(true);
+    toast("고르는 창을 띄웠다. 창이 뒤에 숨었으면 작업 표시줄을 보시기 바란다.");
+    return post("/api/quick/add", { kind: pk.dataset.pick })
+      .then(r => { if (r.cancelled) return toast("더하지 않았다."); toast("더했다: " + r.name); return loadIcons().then(() => load(true)); })
+      .catch(er => toast(er.message))
+      .finally(() => dockHold(false));
+  }
+  const qk = e.target.closest("[data-quick]");
+  if (qk) {
+    qk.disabled = true;
+    return post("/api/launch", { i: +qk.dataset.quick })
+      .then(r => toast("열었다: " + r.name))
+      .catch(er => toast(er.message))
+      .finally(() => { qk.disabled = false; qk.blur(); });
+  }
+  const ee = e.target.closest("[data-ev-edit]");
+  if (ee) {
+    const x = findEvent(ee.dataset.evEdit); if (!x) return;
+    S.editing = true;
+    ee.closest(".row").outerHTML = evEditForm(x);
+    const inp = document.querySelector('form[data-ev-save="' + CSS.escape(x.id) + '"] input[name=title]');
+    inp.focus(); inp.select();
+    return;
+  }
+  if (e.target.closest("[data-ev-cancel]")) { S.editing = false; return render(); }
+  const edl = e.target.closest("[data-ev-del]");
+  if (edl) {
+    const x = findEvent(edl.dataset.evDel); if (!x) return;
+    if (!armed(edl, "지울까?")) return toast("한 번 더 누르면 구글 캘린더 휴지통으로 보낸다: " + x.title);
+    edl.disabled = true;
+    return post("/api/event/delete", { cal: x.calId, id: x.id })
+      .then(() => { toast("휴지통으로 보냈다: " + x.title); load(true); })
+      .catch(er => { edl.disabled = false; toast(er.message); });
+  }
   const ed = e.target.closest("[data-edit]");
   if (ed) {
     const t = findTask(ed.dataset.edit); if (!t) return;
@@ -598,6 +765,11 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("change", async e => {
   const c = e.target;
+  if (c.tagName === "SELECT" && c.name === "cal") {   // 고른 달력을 기억한다
+    S.addCal = c.value;
+    Prefs.set("addCal", c.value);
+    return;
+  }
   if (c.tagName === "SELECT" && c.name === "list") {  // 고른 목록을 기억하고 다른 추가 칸에도 맞춘다
     S.addList = c.value;
     Prefs.set("addList", c.value);
@@ -612,6 +784,18 @@ document.addEventListener("change", async e => {
     load(true);
   } catch (er) { c.checked = !c.checked; row.classList.toggle("done", c.checked); toast(er.message); }
 });
+/* 띠의 아이콘을 오른쪽 단추로 누르면 목록에서 뺀다. 프로그램은 지우지 않는다. */
+document.addEventListener("contextmenu", e => {
+  const qk = e.target.closest("#dock [data-quick]");
+  if (!qk) return;
+  e.preventDefault();
+  if (!armed(qk, "뺄까?")) { dockHold(true); return toast("한 번 더 오른쪽 단추를 누르면 띠에서 뺀다."); }
+  dockHold(true);
+  post("/api/quick/remove", { i: +qk.dataset.quick })
+    .then(r => { toast("띠에서 뺐다: " + r.name); return loadIcons().then(() => load(true)); })
+    .catch(er => toast(er.message))
+    .finally(() => dockHold(false));
+});
 document.addEventListener("submit", async e => {
   const sv = e.target.closest("[data-save]");
   if (sv) {
@@ -621,6 +805,21 @@ document.addEventListener("submit", async e => {
     if (sv.elements.time.value) title = title + "(" + sv.elements.time.value + ")";
     try {
       await post("/api/task/update", { list: t.list, id: t.id, title, due: sv.elements.due.value });
+      S.editing = false; await load(true);
+    } catch (er) { toast(er.message); }
+    return;
+  }
+  const es = e.target.closest("[data-ev-save]");
+  if (es) {
+    e.preventDefault();
+    const x = findEvent(es.dataset.evSave); if (!x) return;
+    const title = es.elements.title.value.trim(); if (!title) return toast("제목이 비어 있다.");
+    const t0 = es.elements.time.value;
+    const body = { cal: es.dataset.cal, id: x.id, title, date: es.elements.date.value,
+                   time: t0, endTime: es.elements.endTime.value, allDay: !t0,
+                   days: x.allDay ? Math.max(1, diffDays(x.end, x.start)) : 1 };
+    try {
+      await post("/api/event/update", body);
       S.editing = false; await load(true);
     } catch (er) { toast(er.message); }
     return;
@@ -646,7 +845,15 @@ document.addEventListener("submit", async e => {
   const due = changed ? dEl.value : "", cleared = changed && !dEl.value, time = f.elements.time ? f.elements.time.value : "",
     list = f.elements.list ? f.elements.list.value : "";
   try {
-    if (kind === "task-today" || kind === "task") {
+    if (kind === "event") {
+      await post("/api/event/add", { cal: f.elements.cal ? f.elements.cal.value : "",
+        title: text, date: f.elements.date.value || S.date,
+        time: f.elements.time.value, endTime: f.elements.endTime.value,
+        allDay: !f.elements.time.value, days: 1 });
+      const d = f.elements.date.value || S.date;
+      toast(d === S.date ? "일정을 넣었다: " + text : md(d) + "에 넣었다: " + text);
+    }
+    else if (kind === "task-today" || kind === "task") {
       const r = await post("/api/task/add", { text, date: S.date, today: kind === "task-today" && !cleared, due, time, list });
       if (r.due && r.due !== S.date) toast(md(r.due) + " 기한으로 추가했다: " + r.title);
       else if (!r.due) toast("기한 없이 추가했다: " + r.title);

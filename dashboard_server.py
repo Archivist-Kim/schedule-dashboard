@@ -3,14 +3,16 @@
 
 실행: python dashboard_server.py [--no-browser]
 """
+import base64
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
 import urllib.parse
-from datetime import date, timedelta
+from datetime import date, datetime, time as dtime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -19,7 +21,7 @@ sys.path.insert(0, HERE)
 import collect  # noqa: E402
 import mail  # noqa: E402
 import snapshot  # noqa: E402
-from google_api import Google, GoogleError  # noqa: E402
+from google_api import CAL_EVENTS, Google, GoogleError  # noqa: E402
 
 CONFIG_PATH = os.path.join(HERE, "config.json")
 _CONFIG_MTIME = 0.0
@@ -102,6 +104,49 @@ def get_mail(refresh=False, univ_retry=False):
         return _mail["data"]
 
 
+NO_WINDOW = 0x08000000  # 보조 도구를 부를 때 검은 창이 번쩍이지 않게 한다
+
+
+def _python_exe():
+    """콘솔 없이 도는 pythonw 로 서버가 돌아도 출력을 받을 수 있는 python.exe 를 찾는다."""
+    exe = sys.executable
+    cand = os.path.join(os.path.dirname(exe), "python.exe")
+    return cand if os.path.isfile(cand) else exe
+
+
+def pick_target(kind):
+    """고르기 창을 띄우고 고른 경로를 돌려준다. 닫으면 빈 문자열."""
+    r = subprocess.run([_python_exe(), os.path.join(HERE, "pick_target.py"), kind],
+                       capture_output=True, text=True, encoding="utf-8",
+                       creationflags=NO_WINDOW, timeout=600)
+    return (r.stdout or "").strip()
+
+
+def grab_icon(target, slug):
+    """대상의 아이콘을 icons/<slug>.png 로 뽑는다."""
+    out = os.path.join(HERE, "icons", slug + ".png")
+    r = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                        "-File", os.path.join(HERE, "extract_icon.ps1"),
+                        "-Target", target, "-Out", out],
+                       capture_output=True, text=True, creationflags=NO_WINDOW, timeout=120)
+    if not os.path.isfile(out):
+        raise ValueError("아이콘을 뽑지 못했다: " + (r.stderr or "")[:160])
+    return slug
+
+
+def save_quick(items):
+    """config.json 의 quick 목록만 바꿔 다시 쓴다."""
+    cfg = load_config(force=True)
+    cfg = dict(cfg)
+    cfg["quick"] = items
+    tmp = CONFIG_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.replace(tmp, CONFIG_PATH)
+    load_config(force=True)
+
+
 _auto_done = set()
 
 
@@ -118,6 +163,36 @@ def auto_snapshot_yesterday():
             snapshot.take(CONFIG, VAULT, G, y)
     except Exception:  # noqa: BLE001  기록 실패가 화면을 막지 않게 한다
         pass
+
+
+def event_payload(body):
+    """일정 하나를 구글이 받는 모양으로 만든다. 새로 넣을 때와 고칠 때가 같다."""
+    title = " ".join(str(body.get("title", "")).split())
+    if not title:
+        raise ValueError("제목이 비어 있다.")
+    day = date.fromisoformat(str(body["date"]))
+    st, en = str(body.get("time") or ""), str(body.get("endTime") or "")
+    patch = {"summary": title}
+    if body.get("allDay") or not st:
+        # 종일 일정. 구글은 끝 날짜를 다음 날로 적는다.
+        days = max(1, int(body.get("days") or 1))
+        patch["start"] = {"date": day.isoformat()}
+        patch["end"] = {"date": (day + timedelta(days=days)).isoformat()}
+    else:
+        for v in (st, en) if en else (st,):
+            if not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", v):
+                raise ValueError("시간 형식이 맞지 않는다.")
+        s0 = datetime.combine(day, dtime.fromisoformat(st.zfill(5)))
+        if not en:
+            s1 = s0 + timedelta(hours=1)   # 끝을 비우면 한 시간짜리로 둔다
+        else:
+            s1 = datetime.combine(day, dtime.fromisoformat(en.zfill(5)))
+            if s1 <= s0:   # 끝이 시작보다 이르면 다음 날로 넘어간 것으로 본다
+                s1 += timedelta(days=1)
+        tz = datetime.now().astimezone().tzinfo
+        patch["start"] = {"dateTime": s0.replace(tzinfo=tz).isoformat()}
+        patch["end"] = {"dateTime": s1.replace(tzinfo=tz).isoformat()}
+    return patch
 
 
 def drop_cache():
@@ -194,6 +269,25 @@ class H(BaseHTTPRequestHandler):
             if u.path in ("/", "/index.html"):
                 with open(os.path.join(HERE, "index.html"), "rb") as f:
                     return self._send(200, f.read(), "text/html; charset=utf-8")
+            if u.path == "/api/quick/icons":
+                # 아이콘 그림을 한 번에 돌려준다. 앱판은 파일 경로로 못 읽으므로
+                # 이렇게 받아 쓴다. 쪽이 열릴 때 한 번만 부른다.
+                out = {}
+                for q in load_config().get("quick", []):
+                    name = str(q.get("icon", ""))
+                    f = os.path.join(HERE, "icons", name + ".png")
+                    if name and os.path.isfile(f):
+                        with open(f, "rb") as fh:
+                            out[name] = "data:image/png;base64," + base64.b64encode(fh.read()).decode()
+                return self._send(200, out)
+            if u.path.startswith("/icons/") and u.path.endswith(".png"):
+                # 빠른 실행 아이콘. icons 폴더 안의 png 만 내보낸다.
+                name = os.path.basename(u.path)
+                full = os.path.join(HERE, "icons", name)
+                if os.path.dirname(full) != os.path.join(HERE, "icons") or not os.path.isfile(full):
+                    return self._send(404, {"error": "not found"})
+                with open(full, "rb") as f:
+                    return self._send(200, f.read(), "image/png")
             if u.path == "/api/data":
                 day = parse_day(q.get("date", [""])[0])
                 if day == date.today():
@@ -212,6 +306,9 @@ class H(BaseHTTPRequestHandler):
                     extra = [mail.GMAIL_SCOPE]
                 else:
                     extra = []
+                # cal=1 이면 일정 수정, 삭제 권한을 더 받는다.
+                if q.get("cal", ["0"])[0] == "1" or CAL_EVENTS in have:
+                    extra.append(CAL_EVENTS)
                 url = G.start_login(f"http://127.0.0.1:{PORT}/", extra)
                 _mail["ts"] = 0
                 self.send_response(302)
@@ -258,6 +355,58 @@ class H(BaseHTTPRequestHandler):
                 if due:
                     due = date.fromisoformat(due).isoformat()
                 G.task_update(str(body["list"]), str(body["id"]), title, due)
+            elif path == "/api/launch":
+                # config.json 의 quick 목록에 적힌 것만 연다. 화면이 보낸 경로는 쓰지 않는다.
+                items = load_config().get("quick", [])
+                i = int(body.get("i", -1))
+                if not 0 <= i < len(items):
+                    raise ValueError("그런 바로가기가 없다.")
+                target = items[i].get("path", "")
+                if not os.path.exists(target):
+                    raise ValueError("대상을 찾지 못했다: " + target)
+                os.startfile(target)  # noqa: S606
+                return self._send(200, {"ok": True, "name": items[i].get("name", "")})
+            elif path == "/api/quick/add":
+                kind = "dir" if str(body.get("kind", "")) == "dir" else "file"
+                target = pick_target(kind)
+                if not target:
+                    return self._send(200, {"ok": True, "cancelled": True})
+                target = os.path.normpath(target)
+                if not os.path.exists(target):
+                    raise ValueError("고른 대상을 찾지 못했다.")
+                items = list(load_config(force=True).get("quick", []))
+                if any(os.path.normcase(q.get("path", "")) == os.path.normcase(target) for q in items):
+                    raise ValueError("이미 들어 있다.")
+                used = {q.get("icon", "") for q in items}
+                n = 1
+                while ("quick-%d" % n) in used:
+                    n += 1
+                slug = grab_icon(target, "quick-%d" % n)
+                base = os.path.basename(target.rstrip("\\/")) or target
+                name = base if os.path.isdir(target) else os.path.splitext(base)[0]
+                items.append({"name": name, "icon": slug, "path": target})
+                save_quick(items)
+                drop_cache()
+                return self._send(200, {"ok": True, "name": name})
+            elif path == "/api/quick/remove":
+                items = list(load_config(force=True).get("quick", []))
+                i = int(body.get("i", -1))
+                if not 0 <= i < len(items):
+                    raise ValueError("그런 바로가기가 없다.")
+                gone = items.pop(i)
+                save_quick(items)
+                drop_cache()
+                return self._send(200, {"ok": True, "name": gone.get("name", "")})
+            elif path == "/api/event/update":
+                G.event_update(str(body["cal"]), str(body["id"]), event_payload(body))
+            elif path == "/api/event/add":
+                cal_id = str(body.get("cal") or "").strip()
+                if not cal_id:
+                    raise ValueError("어느 달력에 넣을지 골라야 한다.")
+                G.event_insert(cal_id, event_payload(body))
+            elif path == "/api/event/delete":
+                # 구글 캘린더 휴지통으로 간다. 영구 삭제가 아니다.
+                G.event_delete(str(body["cal"]), str(body["id"]))
             elif path == "/api/task/delete":
                 G.task_delete(str(body["list"]), str(body["id"]))
             elif path == "/api/task/add":

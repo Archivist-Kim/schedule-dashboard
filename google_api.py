@@ -20,6 +20,8 @@ SCOPES = [
     "https://www.googleapis.com/auth/calendar.readonly",
     "https://www.googleapis.com/auth/tasks",
 ]
+# 일정을 고치고 지우려면 따로 받아야 하는 권한. 사용자가 눌러서 더할 때만 붙인다.
+CAL_EVENTS = "https://www.googleapis.com/auth/calendar.events"
 REDIRECT_HOST = "127.0.0.1"
 REDIRECT_PORT = 42813
 REDIRECT = f"http://{REDIRECT_HOST}:{REDIRECT_PORT}/callback"
@@ -270,6 +272,23 @@ class Google:
              "orderBy": "startTime", "maxResults": 250})
 
     # ---- 태스크 ----
+    def _event_url(self, cal_id, event_id):
+        return (CAL + "/calendars/" + urllib.parse.quote(cal_id, safe="") +
+                "/events/" + urllib.parse.quote(event_id, safe=""))
+
+    def event_update(self, cal_id, event_id, body):
+        """바꿀 항목만 담아 보낸다(PATCH). 건드리지 않은 항목은 그대로 남는다."""
+        return self.api("PATCH", self._event_url(cal_id, event_id), body=body)
+
+    def event_insert(self, cal_id, body):
+        """새 일정을 만든다."""
+        return self.api("POST", CAL + "/calendars/" + urllib.parse.quote(cal_id, safe="") + "/events",
+                        body=body)
+
+    def event_delete(self, cal_id, event_id):
+        """구글 캘린더에서 지운다. 지운 일정은 캘린더 휴지통으로 간다."""
+        return self.api("DELETE", self._event_url(cal_id, event_id))
+
     def tasklists(self):
         return self.paged(TASKS + "/users/@me/lists", {"maxResults": 100})
 
