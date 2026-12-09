@@ -8,10 +8,12 @@
 - 본문은 읽지 않는다. 머리글만 본다.
 """
 import email
+import imaplib
 import importlib.util
 import json
 import os
 import re
+import ssl
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
@@ -209,6 +211,107 @@ def collect_univ(vault, min_days, max_days, store, force=False):
             "waiting": pick_waiting(inbox, sent, me, min_days, max_days, "A대학")}
 
 
+# ───────────── 다음 메일 (IMAP) ─────────────
+# 아이디와 비밀번호는 윈도우 자격 증명 관리자에 둔다. config.json 에는 넣지 않는다.
+# 넣는 방법: python daum_setup.py
+DAUM_TARGET = "ilgeong-daum"
+DAUM_HOST, DAUM_PORT = "imap.daum.net", 993
+
+
+def daum_credentials(vault):
+    """저장해 둔 다음 메일 계정을 꺼낸다. 없으면 None."""
+    P = _univ(vault)
+    try:
+        return P.cred_read(DAUM_TARGET)
+    except Exception:  # noqa: BLE001  없거나 읽지 못함
+        return None
+
+
+def daum_connect(user, pw):
+    ctx = ssl.create_default_context()
+    M = imaplib.IMAP4_SSL(DAUM_HOST, DAUM_PORT, ssl_context=ctx)
+    try:
+        M.login(user, pw)
+    except Exception:
+        try:
+            M.logout()
+        except Exception:  # noqa: BLE001
+            pass
+        raise
+    return M
+
+
+def _daum_sent(P, M):
+    """보낸 메일함을 연다. 이름이 달라 못 찾으면 None 을 돌려주고 그냥 넘어간다."""
+    try:
+        return P._quote(P.find_special(M, "sent"))
+    except Exception:  # noqa: BLE001
+        pass
+    want = ("보낸편지함", "보낸 편지함", "보낸메일함", "보낸 메일함", "Sent", "Sent Messages")
+    try:
+        rows = P.list_folders(M)
+    except Exception:  # noqa: BLE001
+        return None
+    for raw, disp, _flags in rows:
+        if disp.strip() in want or raw.strip() in want:
+            return P._quote(raw)
+    return None
+
+
+def collect_daum(vault, min_days, max_days, store, force=False):
+    P = _univ(vault)          # IMAP 공용 도우미를 그대로 쓴다
+    creds = daum_credentials(vault)
+    if not creds or not creds[0]:
+        return {"box": "다음", "state": "error",
+                "error": "저장된 다음 메일 계정이 없다. daum_setup.py 를 한 번 실행한다."}
+    user, pw = creds
+    h = P._cred_hash(user, pw)
+    # 거부된 비밀번호로 다시 두드리지 않는다(계정 잠금 방지).
+    blk_path = os.path.join(store, "daum_auth_block.json")
+    try:
+        with open(blk_path, encoding="utf-8") as f:
+            blk = json.load(f)
+    except (OSError, ValueError):
+        blk = {}
+    if blk.get("h") == h and not force:
+        return {"box": "다음", "state": "blocked", "error": blk.get("msg", ""), "since": blk.get("d", "")}
+    try:
+        M = daum_connect(user, pw)
+    except Exception as e:  # noqa: BLE001
+        if P._auth_looks_wrong(e) or "authentication" in str(e).lower():
+            os.makedirs(store, exist_ok=True)
+            with open(blk_path, "w", encoding="utf-8") as f:
+                json.dump({"h": h, "msg": str(e)[:200], "d": date.today().isoformat()}, f, ensure_ascii=False)
+            return {"box": "다음", "state": "blocked", "error": str(e)[:200], "since": date.today().isoformat()}
+        raise
+    try:
+        os.remove(blk_path)
+    except OSError:
+        pass
+    me = user.lower()
+    if "@" not in me:
+        me += "@daum.net"
+    try:
+        M.select("INBOX", readonly=True)
+        unseen = len(P.search_uids(M, unread_only=True))
+        inbox = _imap_headers(P, M, P.search_uids(M, since_days=max_days))
+        box = _daum_sent(P, M)
+        sent = []
+        if box:
+            M.select(box, readonly=True)
+            sent = _imap_headers(P, M, P.search_uids(M, since_days=max_days + 1))
+    finally:
+        try:
+            M.logout()
+        except Exception:  # noqa: BLE001
+            pass
+    recent_unread = sorted((x for x in inbox if not x["seen"] and x["when"]),
+                           key=lambda x: x["when"], reverse=True)
+    return {"box": "다음", "state": "ok", "unread": unseen,
+            "unreadRecent": [_row("다음", x) for x in recent_unread[:10]],
+            "waiting": pick_waiting(inbox, sent, me, min_days, max_days, "다음")}
+
+
 # ───────────── 지메일 (API) ─────────────
 def _g_headers(msg):
     hd = {x["name"].lower(): x["value"] for x in msg.get("payload", {}).get("headers", [])}
@@ -312,7 +415,9 @@ def collect(cfg, vault, g, here, store, univ_retry=False):
         jobs.append(("A대학", lambda: collect_univ(vault, lo, hi, store, univ_retry)))
     if mc.get("gmail", True):
         jobs.append(("Gmail", lambda: collect_gmail(g, lo, hi)))
-    with ThreadPoolExecutor(max_workers=2) as ex:
+    if mc.get("daum", False):
+        jobs.append(("다음", lambda: collect_daum(vault, lo, hi, store, univ_retry)))
+    with ThreadPoolExecutor(max_workers=3) as ex:
         boxes = list(ex.map(lambda j: safe(*j), jobs))
     gone = load_dismissed(here)
     waiting = [w for b in boxes for w in b.get("waiting", []) if w["id"] not in gone]

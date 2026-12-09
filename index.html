@@ -330,7 +330,10 @@ function mailBox(b) {
     h += "구글 연결 후 표시된다</div>";
   } else if (b.state === "blocked") {
     h += '<span class="err">저장된 앱 비밀번호가 거부되었다' + (b.since ? " (" + esc(b.since) + " 확인)" : "") + '</span> <button class="mini" data-univ-retry="1">다시 시도</button></div>' +
-      '<div class="note">A대학 앱 비밀번호는 2주 동안 접속이 없으면 자동 삭제된다. 웹메일에서 다시 발급하고 tools 폴더의 univmail-setup.bat 으로 저장한 뒤 다시 시도를 누른다. 계정 잠금을 피하려고 그 전에는 서버에 접속하지 않는다.</div>';
+      '<div class="note">' + (b.box === "다음"
+        ? "다음 메일은 환경설정에서 IMAP 이 켜져 있어야 하고, 2단계 인증을 쓴다면 앱 비밀번호가 필요하다. 새로 발급한 뒤 일정대시보드 폴더에서 python daum_setup.py 를 실행해 저장하고 다시 시도를 누른다."
+        : "A대학 앱 비밀번호는 2주 동안 접속이 없으면 자동 삭제된다. 웹메일에서 다시 발급하고 tools 폴더의 univmail-setup.bat 으로 저장한 뒤 다시 시도를 누른다.")
+      + " 계정 잠금을 피하려고 그 전에는 서버에 접속하지 않는다.</div>";
   } else {
     h += '<span class="err">읽지 못했다</span> <button class="mini" data-mail-refresh="1">다시 시도</button></div><div class="note">' + esc(b.error || "") + "</div>";
   }

@@ -39,7 +39,8 @@ PREAMBLE = '''
    오므로 그 길이 막혀 있다. 대신 설치된 앱의 full-access 권한으로 bridge.py 를 돌려
    같은 요청을 중계한다. 아래 bridgeFetch 가 fetch 자리를 그대로 대신한다. */
 const BUILD_STAMP = "%STAMP%";
-const APP_DIR = "%APP_DIR%";
+const APP_DIR_BUILT = "%APP_DIR%";   /* 만든 컴퓨터의 폴더. 다른 컴퓨터에서는 아래에서 다시 찾는다 */
+let APP_DIR = APP_DIR_BUILT;
 const APP_PORT = %PORT%;
 let DESKTOP = null, PY = "python";
 
@@ -93,6 +94,52 @@ function screenMsg(html) {
   document.body.innerHTML = '<div style="max-width:620px;margin:14vh auto;padding:0 24px;'
     + 'font:15px/1.7 Pretendard,\\'Malgun Gothic\\',system-ui,sans-serif;color:var(--text)">' + html + '</div>';
 }
+/* 이 컴퓨터에서 일정대시보드 폴더가 어디인지 찾는다.
+   구글 드라이브의 드라이브 문자와 폴더 이름이 기기마다 다를 수 있어 몇 군데를 훑는다.
+   찾은 자리는 기억해 두고 다음부터 바로 쓴다. */
+function appDirCandidates() {
+  const tail = APP_DIR_BUILT.replace(/^[A-Za-z]:/, "");
+  const tails = [tail];
+  const en = tail.replace("내 드라이브", "My Drive");
+  if (en !== tail) tails.push(en);
+  const out = [Prefs.get("appDir"), APP_DIR_BUILT];
+  "GHIJKLDEF".split("").forEach(d => tails.forEach(t => out.push(d + ":" + t)));
+  return out.filter((v, i, a) => v && a.indexOf(v) === i);
+}
+async function resolveAppDir() {
+  const cands = appDirCandidates();
+  /* 한글이 섞인 경로를 되받으면 글자가 깨질 수 있어 번호만 돌려받는다. */
+  const probe = cands.map((d, i) => 'if exist "' + d + '\\\\bridge.py" echo #' + i).join(" & ");
+  let r;
+  try {
+    r = await DESKTOP.childProcess.exec(probe, { cwd: "C:\\\\", timeout: 30000 });
+  } catch (e) {
+    if (String(e.message).startsWith("EPERM")) throw e;
+    return null;
+  }
+  const m = (r.stdout || "").match(/#(\d+)/);
+  if (!m || !cands[+m[1]]) return null;
+  APP_DIR = cands[+m[1]];
+  Prefs.set("appDir", APP_DIR);
+  return APP_DIR;
+}
+/* 못 찾으면 직접 적게 한다. */
+function askAppDir() {
+  screenMsg('<h2 style="font-size:20px;margin:0 0 8px">일정대시보드 폴더를 찾지 못했다</h2>'
+    + '<p style="color:var(--muted)">이 컴퓨터에서 bridge.py 가 들어 있는 폴더의 전체 경로를 적어 주십시오.</p>'
+    + '<input id="adIn" style="width:100%;font:inherit;padding:9px 11px;border-radius:8px;'
+    + 'border:1px solid var(--line);background:var(--card);color:var(--text)" placeholder="G:\\\\내 드라이브\\\\일정대시보드">'
+    + '<button id="adGo" style="margin-top:10px;font:inherit;font-weight:600;padding:9px 18px;'
+    + 'border-radius:8px;border:0;background:var(--accent);color:#fff;cursor:pointer">저장하고 열기</button>');
+  const go = () => {
+    const v = document.getElementById("adIn").value.trim().replace(/[\\\/]+$/, "");
+    if (!v) return;
+    Prefs.set("appDir", v);
+    location.reload();
+  };
+  document.getElementById("adGo").onclick = go;
+  document.getElementById("adIn").onkeydown = e => { if (e.key === "Enter") go(); };
+}
 /* 파이썬을 어느 이름으로 부를 수 있는지 한 번만 정한다. */
 async function pickPython() {
   for (const cand of ["python", "py -3"]) {
@@ -134,6 +181,7 @@ async function startApp() {
   desktop.app.dock.setIcon(drawIcon()).catch(() => {});
   desktop.window.setOptions({ width: 1280, height: 880 }).catch(() => {});
   try {
+    if (!await resolveAppDir()) { askAppDir(); return; }
     PY = await pickPython();
   } catch (e) {
     screenMsg('<h2 style="font-size:20px;margin:0 0 8px">권한이 필요하다</h2><p style="color:var(--muted)">'

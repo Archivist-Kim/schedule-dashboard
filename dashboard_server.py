@@ -21,8 +21,31 @@ import mail  # noqa: E402
 import snapshot  # noqa: E402
 from google_api import Google, GoogleError  # noqa: E402
 
-with open(os.path.join(HERE, "config.json"), encoding="utf-8") as _f:
-    CONFIG = json.load(_f)
+CONFIG_PATH = os.path.join(HERE, "config.json")
+_CONFIG_MTIME = 0.0
+
+
+def load_config(force=False):
+    """config.json 을 읽는다. 파일이 바뀌었으면 다시 읽는다.
+    설정을 고친 뒤 서버를 껐다 켜지 않아도 되게 하려는 것이다.
+    포트만은 시작할 때 값을 쓰므로 바꾸면 다시 띄워야 한다."""
+    global CONFIG, _CONFIG_MTIME
+    try:
+        m = os.path.getmtime(CONFIG_PATH)
+    except OSError:
+        return CONFIG
+    if force or m != _CONFIG_MTIME:
+        try:
+            with open(CONFIG_PATH, encoding="utf-8") as f:
+                CONFIG = json.load(f)
+            _CONFIG_MTIME = m
+        except (OSError, ValueError):
+            pass            # 고치는 중이면 예전 값을 그대로 쓴다
+    return CONFIG
+
+
+CONFIG = {}
+load_config(force=True)
 PORT = int(CONFIG.get("port", 8766))
 STORE = os.path.join(os.environ.get("LOCALAPPDATA", HERE), "일정대시보드")
 
@@ -57,7 +80,7 @@ def get_data(day, refresh=False):
         hit = _cache.get(key)
         if hit and not refresh and time.time() - hit[0] < CACHE_TTL:
             return hit[1]
-    data = collect.collect(CONFIG, VAULT, G, day)
+    data = collect.collect(load_config(), VAULT, G, day)
     with _cache_lock:
         _cache[key] = (time.time(), data)
         for k in [k for k, v in _cache.items() if time.time() - v[0] > 3600]:
@@ -74,7 +97,7 @@ def get_mail(refresh=False, univ_retry=False):
     with _mail_lock:  # 한 번에 한 접속만. A대학 서버를 겹쳐 두드리지 않는다.
         if _mail["data"] and not refresh and time.time() - _mail["ts"] < MAIL_TTL:
             return _mail["data"]
-        _mail["data"] = mail.collect(CONFIG, VAULT, G, HERE, STORE, univ_retry)
+        _mail["data"] = mail.collect(load_config(), VAULT, G, HERE, STORE, univ_retry)
         _mail["ts"] = time.time()
         return _mail["data"]
 
@@ -84,7 +107,7 @@ _auto_done = set()
 
 def auto_snapshot_yesterday():
     """어제 일일노트에 대시보드 기록이 없으면 한 번 남긴다. 하루에 한 번만 시도한다."""
-    if not CONFIG.get("snapshot", {}).get("auto_yesterday", True):
+    if not load_config().get("snapshot", {}).get("auto_yesterday", True):
         return
     y = date.today() - timedelta(days=1)
     if y in _auto_done:
