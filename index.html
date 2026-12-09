@@ -481,6 +481,21 @@ function mailBox(b) {
    그 칸만 단위를 풀어 둔다. 그러지 않으면 그 일정을 고쳐 저장할 수 없다. */
 const STEP5 = ' step="300"';
 const step5 = v => (v && +String(v).slice(3) % 5) ? "" : STEP5;
+/* 빈 시간 칸을 누르면 브라우저가 선택기를 지금 시각으로 연다. 그래서 분이
+   16, 23 처럼 어중간하게 잡힌다. 누르는 순간 00분짜리 값을 먼저 넣어 둔다.
+   끝 시간 칸이면 시작 시간보다 한 시간 뒤를 넣는다. */
+const hhmmAdd = (v, h) => String((+v.slice(0, 2) + h) % 24).padStart(2, "0") + ":" + v.slice(3);
+function roundHour() {
+  const d = new Date();
+  if (d.getMinutes() || d.getSeconds()) d.setHours(d.getHours() + 1);
+  return String(d.getHours()).padStart(2, "0") + ":00";
+}
+document.addEventListener("click", e => {
+  const t = e.target.closest && e.target.closest('input[type="time"]');
+  if (!t || t.value) return;
+  const st = t.name === "endTime" && t.form && t.form.elements.time ? t.form.elements.time.value : "";
+  t.value = st ? hhmmAdd(st, 1) : roundHour();
+}, true);
 const noteLink = (path, label) => '<a class="lnk" data-open="' + esc(path) + '">' + esc(label) + "</a>";
 /* 할 일 목록이 둘 이상이면 어디에 넣을지 고르는 칸을 둔다. 고른 값은 기억한다. */
 function listSelect() {
