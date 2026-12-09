@@ -297,6 +297,20 @@ class H(BaseHTTPRequestHandler):
                     if _mail["data"]:
                         _mail["data"]["waiting"] = [w for w in _mail["data"]["waiting"] if w["id"] != str(body["id"])]
                 return self._send(200, {"ok": True})
+            elif path == "/api/mail/trash":
+                # 휴지통으로 옮기기만 한다. 영구 삭제는 하지 않는다.
+                mail.trash_mail(VAULT, str(body["box"]), str(body.get("msgid", "")),
+                                str(body.get("uid", "")))
+                mid = str(body.get("id", ""))
+                with _mail_lock:
+                    d = _mail["data"]
+                    if d:
+                        d["waiting"] = [w for w in d["waiting"] if w["id"] != mid]
+                        for b in d["boxes"]:
+                            b["unreadRecent"] = [r for r in b.get("unreadRecent", []) if r["id"] != mid]
+                            if b.get("box") == str(body["box"]) and isinstance(b.get("unread"), int):
+                                b["unread"] = max(0, b["unread"] - 1)
+                return self._send(200, {"ok": True})
             elif path == "/api/google/disconnect":
                 G.disconnect()
             else:

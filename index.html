@@ -318,7 +318,8 @@ function mailRow(m, dismissable) {
   const subj = m.link ? '<a class="lnk" target="_blank" rel="noopener" href="' + esc(m.link) + '">' + esc(m.subject) + "</a>" : esc(m.subject);
   return '<div class="row"><span class="tag">' + esc(m.box) + '</span><span class="who" title="' + esc(m.addr) + '">' + esc(m.from) + '</span><span class="t">' + subj + '</span><span class="m">' +
     (m.days === null ? "" : m.days === 0 ? "오늘" : m.days + "일 전") + "</span>" +
-    (dismissable ? '<button class="mini" data-dismiss="' + esc(m.id) + '" title="답장이 필요 없는 메일로 넘긴다">넘김</button>' : "") + "</div>";
+    (dismissable ? '<button class="mini" data-dismiss="' + esc(m.id) + '" title="답장이 필요 없는 메일로 넘긴다">넘김</button>' : "") +
+    (m.canTrash ? '<button class="mini" data-trash="' + esc(m.id) + '" title="메일함의 휴지통으로 옮긴다. 영구 삭제가 아니다">휴지통</button>' : "") + "</div>";
 }
 function mailBox(b) {
   /* 메일함 이름을 누르면 웹메일이 열린다. 주소는 config.json 의 mail.webmail 에서 온다. */
@@ -468,6 +469,27 @@ document.addEventListener("click", e => {
   const g = e.target.closest("[data-go]"); if (g) return go(g.dataset.go);
   if (e.target.closest("[data-univ-retry]")) return loadMail(true, true);
   if (e.target.closest("[data-mail-refresh]")) return loadMail(true);
+  const tr = e.target.closest("[data-trash]");
+  if (tr) {
+    const id = tr.dataset.trash;
+    const m = (S.mail.waiting || []).concat(...(S.mail.boxes || []).map(b => b.unreadRecent || []))
+      .find(x => x.id === id);
+    if (!m) return toast("그 메일을 찾지 못했다. 갱신한 뒤 다시 시도한다.");
+    if (!armed(tr, "옮길까?")) return toast("한 번 더 누르면 휴지통으로 옮긴다: " + m.subject);
+    tr.disabled = true;
+    return post("/api/mail/trash", { box: m.box, id, msgid: m.msgid || "", uid: m.uid || "" })
+      .then(() => {
+        S.mail.waiting = (S.mail.waiting || []).filter(w => w.id !== id);
+        (S.mail.boxes || []).forEach(b => {
+          const had = (b.unreadRecent || []).some(r => r.id === id);
+          b.unreadRecent = (b.unreadRecent || []).filter(r => r.id !== id);
+          if (had && typeof b.unread === "number") b.unread = Math.max(0, b.unread - 1);
+        });
+        render();
+        toast("휴지통으로 옮겼다: " + m.subject);
+      })
+      .catch(er => { tr.disabled = false; toast(er.message); });
+  }
   const dm = e.target.closest("[data-dismiss]");
   if (dm) {
     const id = dm.dataset.dismiss;

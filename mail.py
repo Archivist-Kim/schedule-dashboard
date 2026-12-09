@@ -89,7 +89,8 @@ def _row(box, h, link=""):
             "from": name or addr, "addr": addr, "subject": h.get("subject") or "(제목 없음)",
             "date": d.strftime("%Y-%m-%d %H:%M") if d else "",
             "days": (date.today() - d.date()).days if d else None,
-            "unread": not h.get("seen", True), "link": link}
+            "unread": not h.get("seen", True), "link": link,
+            "msgid": (h.get("message_id") or "").strip(), "uid": h.get("uid", "")}
 
 
 # ───────────── A대학 (IMAP) ─────────────
@@ -371,6 +372,57 @@ def collect_gmail(g, min_days, max_days):
 
 
 # ───────────── 넘긴 메일 기록 ─────────────
+# ───────────── 휴지통으로 옮기기 ─────────────
+# 영구 삭제는 하지 않는다. 메일함의 휴지통으로 옮기기만 한다.
+TRASHABLE = ("A대학", "다음")
+
+
+def _imap_trash_one(P, M, msgid, uid):
+    """한 통을 휴지통으로 옮긴다. 지울 대상이 하나로 특정될 때만 손댄다."""
+    hits = []
+    if msgid and not msgid.isascii():
+        msgid = ""            # 메시지 번호는 원래 아스키다. 아니면 믿지 않는다
+    if msgid:
+        typ, data = M.uid("SEARCH", None, "HEADER", "Message-ID", msgid)
+        if typ == "OK" and data and data[0]:
+            hits = [int(x) for x in data[0].split()]
+    if not hits and str(uid).isdigit():
+        hits = [int(uid)]          # 메시지 번호가 없는 메일은 UID 로 찾는다
+    if len(hits) != 1:
+        raise ValueError("그 메일을 찾지 못했다. 화면을 갱신한 뒤 다시 시도한다.")
+    u = str(hits[0])
+    trash = P._quote(P.find_special(M, "trash"))
+    typ, _ = M.uid("MOVE", u, trash)          # 서버가 MOVE 를 알면 한 번에 끝난다
+    if typ == "OK":
+        return
+    typ, _ = M.uid("COPY", u, trash)
+    if typ != "OK":
+        raise RuntimeError("휴지통으로 옮기지 못했다.")
+    M.uid("STORE", u, "+FLAGS", "(\\Deleted)")
+    M.expunge()                                # 받은 편지함에서만 지운다. 사본은 휴지통에 있다
+
+
+def trash_mail(vault, box, msgid, uid):
+    if box not in TRASHABLE:
+        raise ValueError(box + " 메일함은 앱에서 지울 수 없다.")
+    P = _univ(vault)
+    if box == "다음":
+        creds = daum_credentials(vault)
+        if not creds or not creds[0]:
+            raise RuntimeError("저장된 다음 메일 계정이 없다.")
+        M = daum_connect(*creds)
+    else:
+        M, _cfg = P.connect_imap()
+    try:
+        M.select("INBOX", readonly=False)      # 쓰기로 연다. 본문은 읽지 않으니 읽음 표시는 그대로다
+        _imap_trash_one(P, M, msgid, uid)
+    finally:
+        try:
+            M.logout()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def _dismiss_path(here):
     return os.path.join(here, "dismissed.json")
 
@@ -430,6 +482,9 @@ def collect(cfg, vault, g, here, store, univ_retry=False):
         for r in b.get("unreadRecent", []) + b.get("waiting", []):
             if not r.get("link"):
                 r["link"] = u
+    for b in boxes:
+        for r in b.get("unreadRecent", []) + b.get("waiting", []):
+            r["canTrash"] = b.get("box") in TRASHABLE
     gone = load_dismissed(here)
     waiting = [w for b in boxes for w in b.get("waiting", []) if w["id"] not in gone]
     waiting.sort(key=lambda w: w["date"])
