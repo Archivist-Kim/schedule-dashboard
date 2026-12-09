@@ -82,9 +82,13 @@ summary small{font-weight:500;color:var(--muted);font-size:12px}
 .late{color:var(--accent)}
 .add{display:flex;gap:8px;margin:6px 0 10px}
 .add{flex-wrap:wrap}
-/* 일정 추가 칸은 고를 것이 많다. 제목을 윗줄에 두고 나머지를 아랫줄에 모은다. */
-.add.ev input[name=text]{flex:1 0 100%}
-.add.ev{row-gap:6px}
+/* 일정 추가 칸은 고를 것이 많다. 한 줄에 넣으려고 제목 칸을 줄이고 간격을 좁힌다.
+   창이 많이 좁아지면 그때는 줄이 바뀐다. */
+.add.ev{gap:6px;row-gap:6px;flex-wrap:nowrap}
+.add.ev input[name=text]{flex:1 1 60px;min-width:60px}
+.add.ev select{max-width:104px}
+.add.ev input[type=date]{padding:6px 4px}
+.add.ev input[type=time]{padding:6px 2px}
 .add input[type=date],.add input[type=time]{flex:none;padding:6px 8px}
 .add select{flex:none;background:var(--field);border:1px solid var(--line);border-radius:8px;
   padding:6px 8px;color:var(--text);font:inherit;max-width:130px}
@@ -168,6 +172,8 @@ body:has(.dock.on) .row .acts{opacity:0;pointer-events:none}
   .dock .plus{width:28px;height:38px;border-top:0;border-left:1px solid var(--line);
     margin:0 0 0 2px;padding:0 0 0 6px}
   .dock .pick{right:0;bottom:calc(100% + 10px)}
+  .add.ev{flex-wrap:wrap}
+  .add.ev input[name=text]{flex:1 0 100%}
   .bar{margin:0 -16px 6px;padding:16px 16px 12px}
   .nav{display:none}
   .name{width:120px}
@@ -342,8 +348,16 @@ function findEvent(id) {
 }
 /* 일정 고치기 칸. 종일 일정은 시간 칸을 비워 두면 종일로 남는다. */
 function evEditForm(e) {
+  const cs = (S.data.events.cals || []).slice();
+  if (e.calId && !cs.some(c => c.id === e.calId)) cs.unshift({ id: e.calId, name: e.cal });
+  const pick = cs.length < 2 ? "" :
+    '<select name="newCal" aria-label="달력"' +
+    (e.repeat ? ' disabled title="반복 일정은 달력을 옮길 수 없다. 구글이 막는다"'
+              : ' title="다른 달력으로 옮긴다"') + '>' +
+    cs.map(c => '<option value="' + esc(c.id) + '"' + (c.id === e.calId ? " selected" : "") +
+      ">" + esc(c.name) + "</option>").join("") + "</select>";
   return '<form class="add edit" data-ev-save="' + esc(e.id) + '" data-cal="' + esc(e.calId) + '">' +
-    '<input name="title" value="' + esc(e.title) + '" autocomplete="off">' +
+    '<input name="title" value="' + esc(e.title) + '" autocomplete="off">' + pick +
     '<input type="date" name="date" value="' + esc(e.start) + '" aria-label="날짜" title="날짜">' +
     '<input type="time" name="time"' + step5(e.time) + ' value="' + esc(e.time) + '" aria-label="시작 시간" title="시작 시간(비우면 종일 일정)">' +
     '<input type="time" name="endTime"' + step5(e.endTime) + ' value="' + esc(e.endTime) + '" aria-label="끝 시간" title="끝 시간">' +
@@ -834,7 +848,9 @@ document.addEventListener("submit", async e => {
     const x = findEvent(es.dataset.evSave); if (!x) return;
     const title = es.elements.title.value.trim(); if (!title) return toast("제목이 비어 있다.");
     const t0 = es.elements.time.value;
-    const body = { cal: es.dataset.cal, id: x.id, title, date: es.elements.date.value,
+    const body = { cal: es.dataset.cal,
+                   newCal: es.elements.newCal ? es.elements.newCal.value : "",
+                   id: x.id, title, date: es.elements.date.value,
                    time: t0, endTime: es.elements.endTime.value, allDay: !t0,
                    days: x.allDay ? Math.max(1, diffDays(x.end, x.start)) : 1 };
     try {

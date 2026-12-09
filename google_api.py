@@ -285,6 +285,11 @@ class Google:
         return self.api("POST", CAL + "/calendars/" + urllib.parse.quote(cal_id, safe="") + "/events",
                         body=body)
 
+    def event_move(self, cal_id, event_id, dest_id):
+        """일정을 다른 달력으로 옮긴다. 주관하는 달력이 바뀌는 것이라 id 는 그대로다."""
+        return self.api("POST", self._event_url(cal_id, event_id) + "/move",
+                        params={"destination": dest_id})
+
     def event_delete(self, cal_id, event_id):
         """구글 캘린더에서 지운다. 지운 일정은 캘린더 휴지통으로 간다."""
         return self.api("DELETE", self._event_url(cal_id, event_id))

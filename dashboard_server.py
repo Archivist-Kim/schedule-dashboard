@@ -398,7 +398,13 @@ class H(BaseHTTPRequestHandler):
                 drop_cache()
                 return self._send(200, {"ok": True, "name": gone.get("name", "")})
             elif path == "/api/event/update":
-                G.event_update(str(body["cal"]), str(body["id"]), event_payload(body))
+                cal_id, ev_id = str(body["cal"]), str(body["id"])
+                payload = event_payload(body)   # 옮기기 전에 내용부터 따져 본다
+                dest = str(body.get("newCal") or "").strip()
+                if dest and dest != cal_id:
+                    G.event_move(cal_id, ev_id, dest)
+                    cal_id = dest
+                G.event_update(cal_id, ev_id, payload)
             elif path == "/api/event/add":
                 cal_id = str(body.get("cal") or "").strip()
                 if not cal_id:

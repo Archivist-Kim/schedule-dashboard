@@ -42,7 +42,8 @@ def start_server():
     if not os.path.exists(exe):
         exe = sys.executable
     flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
-    subprocess.Popen([exe, os.path.join(HERE, "dashboard_server.py")],
+    # --no-browser: 앱이 화면을 맡으므로 브라우저 창까지 열지 않는다.
+    subprocess.Popen([exe, os.path.join(HERE, "dashboard_server.py"), "--no-browser"],
                      cwd=HERE, creationflags=flags,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(40):  # 최대 20초
