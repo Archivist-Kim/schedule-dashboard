@@ -419,6 +419,17 @@ def collect(cfg, vault, g, here, store, univ_retry=False):
         jobs.append(("다음", lambda: collect_daum(vault, lo, hi, store, univ_retry)))
     with ThreadPoolExecutor(max_workers=3) as ex:
         boxes = list(ex.map(lambda j: safe(*j), jobs))
+    # 메일함마다 웹메일 주소를 붙인다. 지메일처럼 한 통씩 열 수는 없어도
+    # 적어도 해당 메일함으로 바로 건너뛰게 한다.
+    web = mc.get("webmail", {})
+    for b in boxes:
+        u = web.get(b.get("box", ""))
+        if not u:
+            continue
+        b["url"] = u
+        for r in b.get("unreadRecent", []) + b.get("waiting", []):
+            if not r.get("link"):
+                r["link"] = u
     gone = load_dismissed(here)
     waiting = [w for b in boxes for w in b.get("waiting", []) if w["id"] not in gone]
     waiting.sort(key=lambda w: w["date"])

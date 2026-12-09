@@ -37,6 +37,10 @@
     "univ": true,
     "gmail": true,
     "daum": true,
+    "webmail": {
+      "A대학": "https://mail.univ.ac.kr",
+      "다음": "https://mail.daum.net"
+    },
     "reply_min_days": 2,
     "reply_max_days": 14
   },

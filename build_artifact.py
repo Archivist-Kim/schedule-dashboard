@@ -94,6 +94,18 @@ function screenMsg(html) {
   document.body.innerHTML = '<div style="max-width:620px;margin:14vh auto;padding:0 24px;'
     + 'font:15px/1.7 Pretendard,\\'Malgun Gothic\\',system-ui,sans-serif;color:var(--text)">' + html + '</div>';
 }
+/* 앱 창은 브라우저가 아니다. 바깥 주소를 그대로 열면 화면이 통째로 넘어간다.
+   메일 바로가기와 구글 로그인은 기본 브라우저로 내보낸다. */
+document.addEventListener("click", e => {
+  const a = e.target.closest && e.target.closest("a[href]");
+  if (!a) return;
+  const href = a.getAttribute("href") || "";
+  if (!/^https?:/i.test(href)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  shellOpen(href);
+}, true);
+
 /* 이 컴퓨터에서 일정대시보드 폴더가 어디인지 찾는다.
    구글 드라이브의 드라이브 문자와 폴더 이름이 기기마다 다를 수 있어 몇 군데를 훑는다.
    찾은 자리는 기억해 두고 다음부터 바로 쓴다. */

@@ -103,6 +103,8 @@ summary small{font-weight:500;color:var(--muted);font-size:12px}
 .dl.over{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
 .row.done .dl{opacity:.55}
 .tag{font-size:11px;font-weight:700;border:1px solid var(--line);border-radius:5px;padding:0 5px;color:var(--muted);flex:none;white-space:nowrap}
+a.tag{text-decoration:none;cursor:pointer}
+a.tag:hover{color:var(--accent);border-color:var(--accent)}
 .who{width:120px;flex:none;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mini{background:none;border:1px solid var(--line);border-radius:6px;padding:0 7px;font-size:12px;cursor:pointer;color:var(--muted);flex:none}
 .mini:hover{background:var(--hover);color:var(--text)}
@@ -319,7 +321,11 @@ function mailRow(m, dismissable) {
     (dismissable ? '<button class="mini" data-dismiss="' + esc(m.id) + '" title="답장이 필요 없는 메일로 넘긴다">넘김</button>' : "") + "</div>";
 }
 function mailBox(b) {
-  let h = '<div class="boxline"><span class="tag">' + esc(b.box) + "</span>";
+  /* 메일함 이름을 누르면 웹메일이 열린다. 주소는 config.json 의 mail.webmail 에서 온다. */
+  const tag = b.url
+    ? '<a class="tag lnk" target="_blank" rel="noopener" href="' + esc(b.url) + '" title="' + esc(b.box) + ' 웹메일을 연다">' + esc(b.box) + "</a>"
+    : '<span class="tag">' + esc(b.box) + "</span>";
+  let h = '<div class="boxline">' + tag;
   if (b.state === "ok") {
     h += "안 읽은 메일 <b>" + b.unread + "</b>건</div>";
     h += b.unreadRecent.length ? b.unreadRecent.map(m => mailRow(m)).join("") : empty("최근 " + S.mail.maxDays + "일 안에 안 읽은 메일 없음");
