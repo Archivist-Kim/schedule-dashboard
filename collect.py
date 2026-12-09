@@ -162,10 +162,13 @@ def collect_tasks(g, day):
                     "pos": t.get("position", ""),
                 })
     d = day.isoformat()
-    def hhmm(r):  # 시간은 구글이 준 값이 있으면 그것을, 없으면 제목 접두 "14:00 "을 쓴다
+    def hhmm(r):  # 시간은 구글이 준 값이 있으면 그것을, 없으면 제목의 "(14:00)" 표기를 쓴다
         if r["dueTime"]:
             return r["dueTime"].replace(":", "")
-        m = re.match(r"(\d{1,2}):(\d{2})\s", r["title"])
+        t = r["title"]
+        m = (re.search(r"\((\d{1,2}):(\d{2})\)$", t)       # 제목 (14:00)
+             or re.search(r"\s(\d{1,2}):(\d{2})$", t)            # 제목 14:00
+             or re.match(r"(\d{1,2}):(\d{2})\s", t))             # 14:00 제목 (예전 표기)
         return m.group(1).zfill(2) + m.group(2) if m else "9999"
     def key(r):
         return (r["due"] or "9999", hhmm(r), r["listTitle"], r["pos"])

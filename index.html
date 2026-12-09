@@ -22,7 +22,7 @@ body{background:var(--bg);color:var(--text);font:14px/1.55 Pretendard,"Malgun Go
 button,input{font:inherit;color:inherit}
 a{color:inherit}
 aside{border-right:1px solid var(--line);padding:22px 18px;overflow:auto;height:100vh;position:sticky;top:0}
-main{padding:18px 28px 80px;overflow:auto;height:100vh}
+main{padding:0 28px 80px;overflow:auto;height:100vh}
 .bigdate{font-size:30px;font-weight:800;color:var(--accent);line-height:1.15;letter-spacing:-.5px}
 .bigwd{font-size:26px;font-weight:800;line-height:1.2;display:flex;align-items:baseline;gap:10px}
 .bigwd small{font-size:12px;font-weight:500;color:var(--muted)}
@@ -46,7 +46,8 @@ main{padding:18px 28px 80px;overflow:auto;height:100vh}
 .nav a b.hot{color:var(--accent)}
 .stamp{margin-top:18px;font-size:11px;color:var(--faint)}
 /* 위 도구줄 */
-.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding-bottom:14px;border-bottom:1px solid var(--line);margin-bottom:6px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-bottom:1px solid var(--line);
+  position:sticky;top:0;z-index:5;background:var(--bg);margin:0 -28px 6px;padding:18px 28px 14px}
 .btn{background:var(--field);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer;font-weight:600;font-size:13px}
 .btn:hover{background:var(--hover)}
 .btn.on{background:var(--text);color:var(--bg);border-color:var(--text)}
@@ -95,7 +96,11 @@ summary small{font-weight:500;color:var(--muted);font-size:12px}
   background:hsl(var(--h) 75% 90%);color:hsl(var(--h) 45% 26%)}
 @media (prefers-color-scheme: dark){.chip{background:hsl(var(--h) 32% 24%);color:hsl(var(--h) 60% 84%)}}
 .row.done .chip{opacity:.55}
-.row.done .t .chip{text-decoration:none}  /* 분류 태그는 제목 옆에 두되 취소선은 긋지 않는다 */
+/* 분류 태그는 제목 앞에 고정 폭으로 세워 제목의 시작 위치를 맞춘다 */
+.lst{flex:none;width:82px;display:flex;justify-content:flex-start;overflow:hidden}
+.lst .chip{margin-left:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 상단 바의 만든 시각, 권한 표시. 눈에 띌 필요가 없으니 흐리게 둔다 */
+#build{color:var(--faint);font-size:12px;font-weight:400}
 .tm{font-weight:700;color:var(--text);font-variant-numeric:tabular-nums}
 .dl{display:inline-block;font-size:11px;font-weight:600;border-radius:999px;padding:1px 7px;margin-left:5px;
     background:var(--hover);color:var(--muted);border:1px solid var(--line);font-variant-numeric:tabular-nums}
@@ -121,7 +126,8 @@ a.tag:hover{color:var(--accent);border-color:var(--accent)}
 @media (max-width:820px){
   body{grid-template-columns:1fr}
   aside{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line)}
-  main{height:auto;padding:16px}
+  main{height:auto;padding:0 16px 16px}
+  .bar{margin:0 -16px 6px;padding:16px 16px 12px}
   .nav{display:none}
   .name{width:120px}
 }
@@ -185,16 +191,46 @@ async function post(url, body) {
   if (!r.ok) throw new Error(j.error || "요청 실패");
   return j;
 }
+/* 날짜별로 받아 둔 자료. 구글 달력과 할 일을 읽는 데 2초쯤 걸리므로,
+   한 번 본 날은 곧바로 그리고 뒤에서 조용히 다시 읽는다. */
+const dayCache = new Map();
+async function fetchDay(d, refresh) {
+  const r = await fetch("/api/data?date=" + d + (refresh ? "&refresh=1" : ""));
+  const j = await r.json();
+  if (j.error) throw new Error(j.error);
+  if (dayCache.size > 60) dayCache.clear();
+  dayCache.set(d, j);
+  return j;
+}
+/* 앞뒤 하루를 미리 받아 둔다. 화살표를 누르면 기다림 없이 바뀐다. */
+function prefetch(d) {
+  [addDays(d, -1), addDays(d, 1)].forEach(x => {
+    if (!dayCache.has(x)) fetchDay(x, false).catch(() => {});
+  });
+}
 async function load(refresh) {
+  if (refresh) dayCache.clear();  /* 무엇인가 고쳤을 때다. 받아 둔 것을 모두 버린다 */
+  const want = S.date;
+  const hit = refresh ? null : dayCache.get(want);
+  if (hit) {
+    S.data = hit; render();
+    fetchDay(want, false).then(j => { if (S.date === want && !S.editing) { S.data = j; render(); } }).catch(() => {});
+    prefetch(want);
+    return;
+  }
   if (S.busy) return;
   S.busy = true; $("#refresh").disabled = true; $("#refresh").textContent = "불러오는 중";
   try {
-    const r = await fetch("/api/data?date=" + S.date + (refresh ? "&refresh=1" : ""));
-    S.data = await r.json();
-    if (S.data.error) throw new Error(S.data.error);
+    const j = await fetchDay(want, refresh);
+    if (S.date !== want) return;  /* 그 사이 날짜를 또 옮겼다. 이 결과는 버린다 */
+    S.data = j;
     render();
+    prefetch(want);
   } catch (e) { toast("자료를 불러오지 못했다: " + e.message); }
-  finally { S.busy = false; $("#refresh").disabled = false; $("#refresh").textContent = "일정 갱신"; }
+  finally {
+    S.busy = false; $("#refresh").disabled = false; $("#refresh").textContent = "일정 갱신";
+    if (S.date !== want) load(false);  /* 기다리는 동안 옮긴 날짜를 뒤따라 그린다 */
+  }
 }
 async function loadMail(refresh, retry) {
   if (S.mailBusy) return;
@@ -205,6 +241,13 @@ async function loadMail(refresh, retry) {
     S.mail = j;
   } catch (e) { toast("메일을 불러오지 못했다: " + e.message); }
   finally { S.mailBusy = false; if (S.data) render(); }
+}
+/* 메일을 지운 뒤 잠시 두었다가 서버에서 다시 읽는다. 연달아 지울 때는
+   마지막 한 번만 읽도록 미룬다. 지운 자리에 다음 메일이 올라온다. */
+let mailSoonH = 0;
+function mailSoon() {
+  clearTimeout(mailSoonH);
+  mailSoonH = setTimeout(() => { if (S.mailBusy) return mailSoon(); loadMail(true); }, 1500);
 }
 function go(d) { S.date = d; S.calMonth = null; $("#pick").value = d; load(false); }
 
@@ -242,10 +285,19 @@ function evRow(e, showDate) {
     '<span class="t">' + (e.link ? '<a class="lnk" target="_blank" rel="noopener" href="' + esc(e.link) + '">' + esc(e.title) + "</a>" : esc(e.title)) + esc(span) +
     (e.location ? ' <span class="m">' + esc(e.location) + "</span>" : "") + '</span><span class="m">' + esc(e.cal) + "</span></div>";
 }
-// 구글 태스크 API는 시간을 주지 않는다. 제목 앞의 "14:00 " 표기를 시간으로 읽는다.
+// 구글 태스크 API는 시간을 주지 않는다. 제목에 적어 둔 시간 표기를 읽는다.
+// 새로 쓸 때는 제목 뒤에 "(14:00)" 으로 붙인다. 구글 태스크 앱에서 제목이 먼저 보이게 하려는 것이다.
+// 예전에 앞에 "14:00 " 으로 붙여 둔 것도 그대로 읽는다.
 function splitTime(title) {
-  const m = /^(\d{1,2}):(\d{2})\s+(.*)$/.exec(title);
-  return m && +m[1] < 24 && +m[2] < 60 ? { time: m[1].padStart(2, "0") + ":" + m[2], text: m[3] } : { time: "", text: title };
+  const ok = (h, n) => +h < 24 && +n < 60;
+  const pad = (h, n) => h.padStart(2, "0") + ":" + n;
+  let m = /^(.*?)\s*\((\d{1,2}):(\d{2})\)$/.exec(title);
+  if (m && ok(m[2], m[3]) && m[1].trim()) return { time: pad(m[2], m[3]), text: m[1].trim() };
+  m = /^(.*?)\s+(\d{1,2}):(\d{2})$/.exec(title);
+  if (m && ok(m[2], m[3]) && m[1].trim()) return { time: pad(m[2], m[3]), text: m[1].trim() };
+  m = /^(\d{1,2}):(\d{2})\s+(.*)$/.exec(title);
+  if (m && ok(m[1], m[2])) return { time: pad(m[1], m[2]), text: m[3] };
+  return { time: "", text: title };
 }
 // 시간은 구글이 기한에 실어 준 값이 있으면 그것을 쓰고, 없으면 제목 접두 "14:00 "을 쓴다.
 function taskTime(t) {
@@ -278,7 +330,8 @@ function taskRow(t, mode) {
   const multi = S.data.tasks.lists.length > 1;
   return '<div class="row' + (t.done ? " done" : "") + (t.sub ? " sub" : "") + '">' +
     '<input type="checkbox" data-task="' + esc(t.id) + '" data-list="' + esc(t.list) + '"' + (t.done ? " checked" : "") + ">" +
-    '<span class="t" title="' + esc(t.notes) + '">' + esc(st.text) + (multi ? listChip(t) : "") + "</span>" +
+    (multi ? '<span class="lst">' + listChip(t) + "</span>" : "") +
+    '<span class="t" title="' + esc(t.notes) + '">' + esc(st.text) + "</span>" +
     '<span class="m">' + meta + "</span>" +
     '<span class="acts"><button class="mini" data-edit="' + esc(t.id) + '">수정</button><button class="mini" data-del="' + esc(t.id) + '">삭제</button></span></div>';
 }
@@ -426,11 +479,11 @@ function render() {
   fwd.push(["s-mail", "메일 확인", M ? "안 읽음 " + unreadSum + "건, " + M.generated + " 기준" : "",
     (M ? M.boxes.map(mailBox).join("") : empty(S.mailBusy ? "메일을 읽는 중" : "메일을 읽지 못했다")) +
     '<div class="note">읽음 표시는 바꾸지 않는다. 머리글만 읽고 본문은 읽지 않는다.</div>', unreadSum]);
-  ["contacts", "waiting"].forEach(k => lists[k] && fwd.push(listSec(lists[k])));
   fwd.push(["s-mw", "답장 밀린 메일", M ? mw.length + "건" : "", !M ? empty(S.mailBusy ? "메일을 읽는 중" : "메일을 읽지 못했다") :
     (mw.map(m => mailRow(m, true)).join("") || empty(okBoxes.length ? "밀린 답장 없음" : "읽을 수 있는 메일함이 없다")) +
     '<div class="note">받은 지 ' + M.minDays + "일에서 " + M.maxDays + "일 사이이고 보낸 메일함에 답장 흔적이 없는 메일이다. 단체 발송과 자동 발송은 뺐다." +
     (missing.length ? " " + missing.join(", ") + " 메일함은 빠져 있다." : "") + "</div>", mw.length, true]);
+  ["contacts", "waiting"].forEach(k => lists[k] && fwd.push(listSec(lists[k])));
   fwd.push(["s-ue", "향후 " + D.horizon + "일 일정", E.upcoming.length + "건", need || ue || empty("일정 없음")]);
   groups.push(["앞으로", fwd]);
 
@@ -493,6 +546,7 @@ document.addEventListener("click", e => {
         });
         render();
         toast("휴지통으로 옮겼다: " + m.subject);
+        mailSoon();
       })
       .catch(er => { tr.disabled = false; toast(er.message); });
   }
@@ -564,7 +618,7 @@ document.addEventListener("submit", async e => {
     e.preventDefault();
     const t = findTask(sv.dataset.save); if (!t) return;
     let title = sv.elements.title.value.trim(); if (!title) return toast("제목이 비어 있다.");
-    if (sv.elements.time.value) title = sv.elements.time.value + " " + title;
+    if (sv.elements.time.value) title = title + "(" + sv.elements.time.value + ")";
     try {
       await post("/api/task/update", { list: t.list, id: t.id, title, due: sv.elements.due.value });
       S.editing = false; await load(true);

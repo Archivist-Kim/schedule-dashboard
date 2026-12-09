@@ -273,8 +273,9 @@ class H(BaseHTTPRequestHandler):
                 if tm:
                     if not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", tm):
                         raise ValueError("시간 형식이 맞지 않는다.")
-                    # 구글 태스크 API는 기한의 날짜만 저장한다. 시간은 제목 앞에 적어 둔다.
-                    title = tm.zfill(5) + " " + title
+                    # 구글 태스크 API는 기한의 날짜만 저장한다. 시간은 제목 뒤에 적어 둔다.
+                    # 뒤에 두어야 구글 태스크 앱에서 제목이 먼저 보인다.
+                    title = title + "(" + tm.zfill(5) + ")"
                     if not due:
                         due = base
                 lid = body.get("list") or CONFIG.get("default_tasklist") or "@default"

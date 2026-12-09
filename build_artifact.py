@@ -129,7 +129,7 @@ async function resolveAppDir() {
     if (String(e.message).startsWith("EPERM")) throw e;
     return null;
   }
-  const m = (r.stdout || "").match(/#(\d+)/);
+  const m = (r.stdout || "").match(/#([0-9]+)/);
   if (!m || !cands[+m[1]]) return null;
   APP_DIR = cands[+m[1]];
   Prefs.set("appDir", APP_DIR);
@@ -144,7 +144,7 @@ function askAppDir() {
     + '<button id="adGo" style="margin-top:10px;font:inherit;font-weight:600;padding:9px 18px;'
     + 'border-radius:8px;border:0;background:var(--accent);color:#fff;cursor:pointer">저장하고 열기</button>');
   const go = () => {
-    const v = document.getElementById("adIn").value.trim().replace(/[\\\/]+$/, "");
+    const v = document.getElementById("adIn").value.trim().replace(/[\\\\/]+$/, "");
     if (!v) return;
     Prefs.set("appDir", v);
     location.reload();
