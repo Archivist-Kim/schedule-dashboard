@@ -95,6 +95,38 @@ def _local_day(stamp):
 
 
 
+def _task_deadline(t):
+    """구글 태스크의 마감기한(읽기 전용 필드)을 (날짜, 시간)으로 꺼낸다.
+
+    앱에서 마감기한을 넣으면 {"date": {"year":…, "month":…, "day":…}} 로 내려온다.
+    시간까지 실리는 형태({"dateTime": "…"})가 오면 그쪽도 받아 둔다.
+    """
+    d = t.get("deadline")
+    if not isinstance(d, dict):
+        return "", ""
+    dt = d.get("dateTime")
+    if isinstance(dt, str) and dt:
+        local = _to_local(dt)
+        return local[:10], local[11:16]
+    part = d.get("date")
+    if isinstance(part, dict) and part.get("year"):
+        try:
+            return date(int(part["year"]), int(part["month"]), int(part["day"])).isoformat(), ""
+        except (ValueError, KeyError, TypeError):
+            return "", ""
+    if isinstance(part, str) and part:
+        return part[:10], ""
+    return "", ""
+
+
+def _to_local(stamp):
+    """RFC3339 문자열을 이 기기 시간대의 'YYYY-MM-DDTHH:MM' 으로."""
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(local_tz()).isoformat()
+    except ValueError:
+        return stamp
+
+
 def collect_tasks(g, day):
     tz = local_tz()
     since = datetime.combine(day, dtime.min, tz).isoformat()
@@ -111,24 +143,39 @@ def collect_tasks(g, day):
             for t in items:
                 if t.get("deleted") or not (t.get("title") or "").strip():
                     continue
+                # 기한. 구글은 날짜만 주고 시간은 T00:00:00.000Z 로 깎아 보낸다.
+                # 혹시 시간이 실려 오면(앞으로 바뀔 경우) 그때는 기기 시간대로 바꿔 쓴다.
+                raw_due = t.get("due") or ""
+                due, due_time = raw_due[:10], ""
+                if raw_due and not raw_due.endswith("T00:00:00.000Z"):
+                    local = _to_local(raw_due)
+                    due, due_time = local[:10], local[11:16]
+                deadline, deadline_time = _task_deadline(t)
                 rows.append({
                     "id": t["id"], "list": tl["id"], "listTitle": tl.get("title", ""),
                     "title": t["title"].strip(), "notes": (t.get("notes") or "")[:300],
-                    "due": (t.get("due") or "")[:10],
+                    "due": due, "dueTime": due_time,
+                    "deadline": deadline, "deadlineTime": deadline_time,
                     "done": t.get("status") == "completed",
                     "completed": _local_day(t.get("completed")),
                     "sub": bool(t.get("parent")), "link": t.get("webViewLink", ""),
                     "pos": t.get("position", ""),
                 })
     d = day.isoformat()
-    def key(r):  # 제목이 "14:00 ..."으로 시작하면 그 시간 순으로 먼저 놓는다
+    def hhmm(r):  # 시간은 구글이 준 값이 있으면 그것을, 없으면 제목 접두 "14:00 "을 쓴다
+        if r["dueTime"]:
+            return r["dueTime"].replace(":", "")
         m = re.match(r"(\d{1,2}):(\d{2})\s", r["title"])
-        return (r["due"] or "9999", m.group(1).zfill(2) + m.group(2) if m else "9999", r["listTitle"], r["pos"])
+        return m.group(1).zfill(2) + m.group(2) if m else "9999"
+    def key(r):
+        return (r["due"] or "9999", hhmm(r), r["listTitle"], r["pos"])
+    def key_nodate(r):  # 기한이 없으면 마감기한이 가까운 것부터
+        return (r["deadline"] or "9999", hhmm(r), r["listTitle"], r["pos"])
     out = {
         "today": sorted([r for r in rows if r["due"] == d], key=key),
         "overdue": sorted([r for r in rows if r["due"] and r["due"] < d], key=key),
         "upcoming": sorted([r for r in rows if r["due"] > d], key=key),
-        "nodate": sorted([r for r in rows if not r["due"]], key=key),
+        "nodate": sorted([r for r in rows if not r["due"]], key=key_nodate),
         "lists": [{"id": tl["id"], "title": tl.get("title", "")} for tl in lists],
     }
     return out
@@ -188,7 +235,9 @@ def list_add(vault, spec, text):
     if not os.path.isfile(path):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         title = os.path.splitext(os.path.basename(path))[0]
+        # cssclasses: dashboard 는 볼트 스니펫이 취소선과 날짜 주석 숨김을 거는 표시다.
         body = (f"---\ntitle: {title}\ntype: reference\nric: none\nstatus: active\n"
+                f"cssclasses:\n  - dashboard\n"
                 f"tags:\n  - system\n  - schedule\ncreated: {today}\nupdated: {today}\nrelated: []\n---\n\n"
                 f"# {spec['title']}\n\n"
                 "일정 대시보드가 읽고 쓰는 목록이다. 옵시디언에서 직접 고쳐도 된다.\n\n"
@@ -202,25 +251,59 @@ def list_add(vault, spec, text):
     _write(path, _touch_updated(cur + line + "\n"), nl)
 
 
-def list_toggle(vault, spec, line_no, raw, done):
-    """줄 번호와 원문이 함께 맞을 때만 그 줄의 체크 상태를 바꾼다."""
-    path = os.path.join(vault, spec["file"])
-    nl = _newline_of(path)
-    lines = read_text(path).split("\n")
-    idx = None
+def _locate(lines, line_no, raw):
+    """줄 번호와 원문이 함께 맞는 줄을 찾는다.
+
+    옵시디언에서 위쪽 줄을 지우면 번호가 밀린다. 그때는 같은 원문이 딱 하나일 때만
+    그 줄로 본다. 여럿이면 어느 것인지 알 수 없으니 손대지 않는다.
+    """
     if 0 <= line_no < len(lines):
         m = _ITEM.match(lines[line_no].rstrip("\r"))
         if m and m.group(3) == raw:
-            idx = line_no
-    if idx is None:  # 옵시디언에서 줄이 밀렸을 수 있다. 같은 원문이 하나뿐이면 그 줄을 쓴다.
-        hits = [i for i, l in enumerate(lines)
-                if (mm := _ITEM.match(l.rstrip("\r"))) and mm.group(3) == raw]
-        if len(hits) != 1:
-            raise ValueError("노트가 그사이 바뀌었다. 화면을 갱신한 뒤 다시 시도한다.")
-        idx = hits[0]
-    m = _ITEM.match(lines[idx].rstrip("\r"))
-    lines[idx] = f"{m.group(1)}- [{'x' if done else ' '}] {m.group(3)}"
+            return line_no
+    hits = [i for i, l in enumerate(lines)
+            if (mm := _ITEM.match(l.rstrip("\r"))) and mm.group(3) == raw]
+    if len(hits) != 1:
+        raise ValueError("노트가 그사이 바뀌었다. 화면을 갱신한 뒤 다시 시도한다.")
+    return hits[0]
+
+
+def _edit_line(vault, spec, line_no, raw, make):
+    """항목 한 줄을 찾아 make(m) 가 돌려준 값으로 바꾼다. None 이면 그 줄을 지운다."""
+    path = os.path.join(vault, spec["file"])
+    nl = _newline_of(path)
+    lines = read_text(path).split("\n")
+    idx = _locate(lines, line_no, raw)
+    new = make(_ITEM.match(lines[idx].rstrip("\r")))
+    if new is None:
+        del lines[idx]
+    else:
+        lines[idx] = new
     _write(path, _touch_updated("\n".join(lines)), nl)
+
+
+def list_toggle(vault, spec, line_no, raw, done):
+    """줄 번호와 원문이 함께 맞을 때만 그 줄의 체크 상태를 바꾼다."""
+    _edit_line(vault, spec, line_no, raw,
+               lambda m: f"{m.group(1)}- [{'x' if done else ' '}] {m.group(3)}")
+
+
+def list_update(vault, spec, line_no, raw, text):
+    """항목의 글만 바꾼다. 체크 상태와 넣은 날짜는 그대로 둔다."""
+    text = " ".join(text.split())
+    if not text:
+        raise ValueError("내용이 비어 있다.")
+
+    def make(m):
+        sm = _STAMP.search(m.group(3))
+        return f"{m.group(1)}- [{m.group(2)}] {text}{sm.group(0) if sm else ''}"
+
+    _edit_line(vault, spec, line_no, raw, make)
+
+
+def list_delete(vault, spec, line_no, raw):
+    """항목 줄을 노트에서 지운다."""
+    _edit_line(vault, spec, line_no, raw, lambda m: None)
 
 
 # ───────────── 연구 과제 ─────────────
@@ -422,6 +505,7 @@ def collect(cfg, vault, g, day):
             data["google"] = {"connected": False, "error": str(e)}
         except GoogleError as e:
             data["google"]["error"] = str(e)
+    data["alarm"] = cfg.get("alarm", {})
     data["lists"] = [list_read(vault, s) for s in cfg.get("lists", [])]
     data["projects"] = collect_projects(vault, cfg.get("projects_dir", "02. Projects"))
     data["outputs"] = collect_outputs(vault, day, cfg.get("outputs_exclude_dirs", []),

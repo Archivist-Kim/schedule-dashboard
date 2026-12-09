@@ -28,8 +28,10 @@
 - `dashboard_server.py`: 서버와 쓰기 API
 - `collect.py`: 수집기 (각 출처를 읽어 하루치 자료를 만든다)
 - `google_api.py`: 구글 로그인과 API 호출
-- `index.html`: 화면
-- `config.json`: 포트, 볼트 경로, 목록 노트, 제외 폴더
+- `index.html`: 화면 (정본. 고칠 때는 여기만 고친다)
+- `config.json`: 포트, 볼트 경로, 목록 노트, 제외 폴더, 알림 설정
+- `bridge.py`: 데스크톱 앱판이 서버와 주고받는 다리
+- `build_artifact.py`: `index.html` 에서 데스크톱 앱판 `artifact/index.html` 을 만든다
 
 ## 구글 연결에 대해
 
@@ -58,3 +60,32 @@
 - 명령줄: `python snapshot.py`(오늘), `--yesterday`, `--date 2026-12-08`, `--brief`(디스코드용 요약만 출력).
 - 구글 태스크의 체크 상태는 기록 시점의 사본이다. 일일노트에서 체크해도 구글에 반영되지 않는다.
 - 디스코드 일일 보고(`00. System/discord/daily_report.py`)가 `snapshot.build_brief`를 불러 오늘 일정과 할 일 요약을 보고 끝에 붙인다. 보고를 돌리는 기기에서 대시보드의 구글 연결이 되어 있어야 한다. `.env.report`에 `SCHEDULE_BRIEF=off`를 적으면 뺀다.
+
+## 데스크톱 앱판 (5단계)
+
+같은 화면을 클로드 아티팩트의 `desktop` 기능으로 설치형 앱으로도 쓴다. 엔진은 그대로다.
+
+```
+앱 창 -> desktop.childProcess.exec -> bridge.py -> dashboard_server.py (127.0.0.1)
+```
+
+아티팩트는 claude.ai 에서 오기 때문에 로컬 주소로 직접 통신하지 못한다. 그래서 파이썬이 HTTP 를
+중계한다. 덕분에 서버의 기존 라우트를 하나도 다시 짜지 않았다.
+
+- 고칠 때는 **`index.html` 만 고치고** `python build_artifact.py` 를 돌린다. 바꿀 자리를 못 찾으면
+  빌드가 멈춘다. `artifact/index.html` 을 직접 고치면 다음 빌드에 덮인다.
+- 앱판에만 있는 것: 작업 표시줄 트레이 상주, 일정 알림, 설정 기기 간 동기화.
+  머리줄 오른쪽에 빌드 시각과 권한 상태가 찍힌다.
+- 로컬 웹앱(`일정대시보드.vbs`)은 그대로 둔다. 앱판이 막히면 그쪽으로 돌아간다.
+
+### 알림
+
+`config.json` 의 `alarm` 이 정한다.
+
+| 값 | 뜻 |
+| --- | --- |
+| `lead_min` | 보통 몇 분 전에 알릴까 (기본 10) |
+| `meeting_lead_min` | 회의로 보이는 것은 몇 분 전 (기본 30) |
+| `meeting_words` | 제목이나 장소에 이 말이 들어가면 회의로 본다 |
+
+시각이 적힌 오늘 일정과 할 일만 대상이다. 앱 창이 떠 있는 동안에만 울리고, 한 건에 한 번만 울린다.

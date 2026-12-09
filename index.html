@@ -80,6 +80,8 @@ summary small{font-weight:500;color:var(--muted);font-size:12px}
 .add{display:flex;gap:8px;margin:6px 0 10px}
 .add{flex-wrap:wrap}
 .add input[type=date],.add input[type=time]{flex:none;padding:6px 8px}
+.add select{flex:none;background:var(--field);border:1px solid var(--line);border-radius:8px;
+  padding:6px 8px;color:var(--text);font:inherit;max-width:130px}
 .add input{flex:1;background:var(--field);border:1px solid var(--line);border-radius:8px;padding:7px 11px;min-width:0}
 .add input::placeholder{color:var(--faint)}
 .lnk{cursor:pointer;text-decoration:none}
@@ -93,11 +95,18 @@ summary small{font-weight:500;color:var(--muted);font-size:12px}
   background:hsl(var(--h) 75% 90%);color:hsl(var(--h) 45% 26%)}
 @media (prefers-color-scheme: dark){.chip{background:hsl(var(--h) 32% 24%);color:hsl(var(--h) 60% 84%)}}
 .row.done .chip{opacity:.55}
+.row.done .t .chip{text-decoration:none}  /* 분류 태그는 제목 옆에 두되 취소선은 긋지 않는다 */
 .tm{font-weight:700;color:var(--text);font-variant-numeric:tabular-nums}
+.dl{display:inline-block;font-size:11px;font-weight:600;border-radius:999px;padding:1px 7px;margin-left:5px;
+    background:var(--hover);color:var(--muted);border:1px solid var(--line);font-variant-numeric:tabular-nums}
+.dl.near{color:var(--warn);border-color:var(--warn)}
+.dl.over{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
+.row.done .dl{opacity:.55}
 .tag{font-size:11px;font-weight:700;border:1px solid var(--line);border-radius:5px;padding:0 5px;color:var(--muted);flex:none;white-space:nowrap}
 .who{width:120px;flex:none;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mini{background:none;border:1px solid var(--line);border-radius:6px;padding:0 7px;font-size:12px;cursor:pointer;color:var(--muted);flex:none}
 .mini:hover{background:var(--hover);color:var(--text)}
+.mini.danger{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
 .boxline{margin:8px 0 2px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
 .boxline b{font-variant-numeric:tabular-nums}
 .note{color:var(--muted);font-size:12px;margin:2px 0 8px}
@@ -152,10 +161,17 @@ const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate()+n); return
 const diffDays = (a, b) => Math.round((parse(a) - parse(b)) / 86400000);
 const md = s => { const d = parse(s); return (d.getMonth()+1) + "/" + d.getDate() + " " + WD[d.getDay()]; };
 
-const S = { date: iso(new Date()), data: null, mail: null, mailBusy: false, calMonth: null, hideDone: false, busy: false };
-try { S.hideDone = localStorage.getItem("hideDone") === "1"; } catch (e) {}
+const S = { date: iso(new Date()), data: null, mail: null, mailBusy: false, calMonth: null, hideDone: false, busy: false, addList: "" };
+/* 설정을 읽고 쓰는 통로. 기본은 이 기기의 localStorage 다.
+   아티팩트판은 여기에 아티팩트 서버 저장을 덧대 기기끼리 맞춘다. */
+const Prefs = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+};
+try { S.hideDone = Prefs.get("hideDone") === "1"; } catch (e) {}
+try { S.addList = Prefs.get("addList") || ""; } catch (e) {}
 const openState = {};
-try { Object.assign(openState, JSON.parse(localStorage.getItem("openState") || "{}")); } catch (e) {}
+try { Object.assign(openState, JSON.parse(Prefs.get("openState") || "{}")); } catch (e) {}
 
 function toast(msg) {
   const t = $("#toast"); t.textContent = msg; t.style.display = "block";
@@ -229,6 +245,20 @@ function splitTime(title) {
   const m = /^(\d{1,2}):(\d{2})\s+(.*)$/.exec(title);
   return m && +m[1] < 24 && +m[2] < 60 ? { time: m[1].padStart(2, "0") + ":" + m[2], text: m[3] } : { time: "", text: title };
 }
+// 시간은 구글이 기한에 실어 준 값이 있으면 그것을 쓰고, 없으면 제목 접두 "14:00 "을 쓴다.
+function taskTime(t) {
+  const st = splitTime(t.title);
+  return t.dueTime ? { time: t.dueTime, text: st.time ? st.text : t.title } : st;
+}
+// 마감기한 배지. 구글 태스크 앱의 "마감기한"을 읽기 전용으로 보여 준다.
+function deadlineChip(t) {
+  if (!t.deadline) return "";
+  const n = diffDays(t.deadline, S.date);
+  const cls = n < 0 ? " over" : n <= 2 ? " near" : "";
+  const tail = n < 0 ? " " + (-n) + "일 지남" : n === 0 ? " 오늘" : " D-" + n;
+  return '<span class="dl' + cls + '" title="구글 태스크의 마감기한">마감 ' + md(t.deadline) +
+    (t.deadlineTime ? " " + t.deadlineTime : "") + tail + "</span>";
+}
 // 목록(분류)마다 파스텔 바탕색. 색상환을 고르게 나눠 목록 순서대로 준다.
 const HUES = [212, 28, 140, 280, 350, 52, 176, 316, 96, 244];
 function listChip(t) {
@@ -236,17 +266,18 @@ function listChip(t) {
   return '<span class="chip" style="--h:' + HUES[i % HUES.length] + '">' + esc(t.listTitle) + "</span>";
 }
 function taskRow(t, mode) {
-  const st = splitTime(t.title);
+  const st = taskTime(t);
   let meta = "";
   if (t.due && mode !== "today") {
     const n = diffDays(t.due, S.date);
     meta = md(t.due) + (st.time ? " <b class=\"tm\">" + st.time + "</b>" : "") + (n < 0 ? ', <span class="late">' + (-n) + "일 지남</span>" : n > 0 ? ", " + n + "일 남음" : "");
   } else if (st.time) meta = '<b class="tm">' + st.time + "</b>";
+  meta += deadlineChip(t);
   const multi = S.data.tasks.lists.length > 1;
   return '<div class="row' + (t.done ? " done" : "") + (t.sub ? " sub" : "") + '">' +
     '<input type="checkbox" data-task="' + esc(t.id) + '" data-list="' + esc(t.list) + '"' + (t.done ? " checked" : "") + ">" +
-    '<span class="t" title="' + esc(t.notes) + '">' + esc(st.text) + "</span>" +
-    '<span class="m">' + meta + (multi ? " " + listChip(t) : "") + "</span>" +
+    '<span class="t" title="' + esc(t.notes) + '">' + esc(st.text) + (multi ? listChip(t) : "") + "</span>" +
+    '<span class="m">' + meta + "</span>" +
     '<span class="acts"><button class="mini" data-edit="' + esc(t.id) + '">수정</button><button class="mini" data-del="' + esc(t.id) + '">삭제</button></span></div>';
 }
 function findTask(id) {
@@ -254,16 +285,32 @@ function findTask(id) {
   return [...T.today, ...T.overdue, ...T.upcoming, ...T.nodate].find(t => t.id === id);
 }
 function editForm(t) {
-  const st = splitTime(t.title);
+  const st = taskTime(t);
   return '<form class="add edit" data-save="' + esc(t.id) + '"><input name="title" value="' + esc(st.text) + '" autocomplete="off">' +
     '<input type="date" name="due" value="' + esc(t.due) + '" aria-label="기한 날짜" title="기한 날짜(비우면 기한 없음)">' +
     '<input type="time" name="time" value="' + esc(st.time) + '" aria-label="시간(선택)" title="시간(비우면 시간 없음)">' +
     '<button class="btn">저장</button><button type="button" class="btn" data-cancel="1">취소</button></form>';
 }
+function listEditForm(id, line, raw, text) {
+  return '<form class="add edit" data-lsave="' + esc(id) + '" data-line="' + line + '" data-raw="' + esc(raw) + '">' +
+    '<input name="text" value="' + esc(text) + '" autocomplete="off">' +
+    '<button class="btn">저장</button><button type="button" class="btn" data-cancel="1">취소</button></form>';
+}
+/* 아티팩트 앱 창에서는 confirm 대화상자가 열리지 않는다. 단추를 두 번 눌러 확인받는다. */
+function armed(btn, label) {
+  if (btn.dataset.armed) return true;
+  const old = btn.textContent;
+  btn.dataset.armed = "1"; btn.textContent = label; btn.classList.add("danger");
+  setTimeout(() => {
+    delete btn.dataset.armed; btn.textContent = old; btn.classList.remove("danger");
+  }, 4000);
+  return false;
+}
 function listRow(it, id) {
   const age = it.added ? diffDays(S.data.today, it.added) : null;
   return '<div class="row' + (it.done ? " done" : "") + '"><input type="checkbox" data-li="' + esc(id) + '" data-line="' + it.line + '" data-raw="' + esc(it.raw) + '"' + (it.done ? " checked" : "") + ">" +
-    '<span class="t">' + esc(it.text) + '</span><span class="m">' + (age === null ? "" : age === 0 ? "오늘" : age + "일 전") + "</span></div>";
+    '<span class="t">' + esc(it.text) + '</span><span class="m">' + (age === null ? "" : age === 0 ? "오늘" : age + "일 전") + "</span>" +
+    '<span class="acts"><button class="mini" data-ledit="1">수정</button><button class="mini" data-ldel="1">삭제</button></span></div>';
 }
 function mailRow(m, dismissable) {
   const subj = m.link ? '<a class="lnk" target="_blank" rel="noopener" href="' + esc(m.link) + '">' + esc(m.subject) + "</a>" : esc(m.subject);
@@ -290,8 +337,16 @@ function mailBox(b) {
   return h;
 }
 const noteLink = (path, label) => '<a class="lnk" data-open="' + esc(path) + '">' + esc(label) + "</a>";
+/* 할 일 목록이 둘 이상이면 어디에 넣을지 고르는 칸을 둔다. 고른 값은 기억한다. */
+function listSelect() {
+  const ls = (S.data && S.data.tasks.lists) || [];
+  if (ls.length < 2) return "";
+  return '<select name="list" aria-label="넣을 목록" title="어느 할 일 목록에 넣을지 고른다">' +
+    ls.map(l => '<option value="' + esc(l.id) + '"' + (l.id === S.addList ? " selected" : "") +
+      ">" + esc(l.title) + "</option>").join("") + "</select>";
+}
 const addBox = (kind, ph, due) => '<form class="add" data-add="' + kind + '"><input name="text" placeholder="' + esc(ph) + '" autocomplete="off">' +
-  (due === undefined ? "" : '<input type="date" name="due" value="' + esc(due) + '" aria-label="기한 날짜" title="기한 날짜"><input type="time" name="time" aria-label="시간(선택)" title="시간(선택)">') +
+  (due === undefined ? "" : listSelect() + '<input type="date" name="due" value="' + esc(due) + '" aria-label="기한 날짜" title="기한 날짜"><input type="time" name="time" aria-label="시간(선택)" title="시간(선택)">') +
   '<button class="btn">추가</button></form>';
 const empty = s => '<div class="empty">' + s + "</div>";
 const left = a => a.filter(x => !x.done).length;
@@ -344,10 +399,18 @@ function render() {
     addBox("list:" + l.id, l.title + " 추가") + (l.items.map(i => listRow(i, l.id)).join("") || empty("비어 있음")) +
     (l.exists ? '<div class="empty">' + noteLink(l.file, "옵시디언에서 열기") + "</div>" : ""), left(l.items)];
   const fwd = [["s-up", "앞으로 할 일", countOf([...T.upcoming, ...T.nodate]), need || up, left(T.upcoming) + left(T.nodate)]];
-  ["contacts", "waiting"].forEach(k => lists[k] && fwd.push(listSec(lists[k])));
   const M = S.mail, mw = M ? M.waiting : [];
   const okBoxes = M ? M.boxes.filter(b => b.state === "ok").map(b => b.box) : [];
   const missing = M ? M.boxes.filter(b => b.state !== "ok").map(b => b.box) : [];
+  const unreadSum = M ? M.boxes.reduce((a, b) => a + (b.unread || 0), 0) : 0;
+  /* 손댄 문서, 메모, 메일 확인은 앞으로 할 일 바로 뒤에 둔다 */
+  const out = D.outputs.items.map(o => '<div class="row"><span class="time" style="width:48px">' + esc(o.time) + '</span><span class="t">' + noteLink(o.path, o.name) + '</span><span class="m">' + esc(o.folder.split("/").slice(0, 2).join("/")) + "</span></div>").join("");
+  fwd.push(["s-out", dayWord + " 손댄 문서", D.outputs.total + "건", out || empty("수정한 문서 없음")]);
+  lists.memo && fwd.push(listSec(lists.memo));
+  fwd.push(["s-mail", "메일 확인", M ? "안 읽음 " + unreadSum + "건, " + M.generated + " 기준" : "",
+    (M ? M.boxes.map(mailBox).join("") : empty(S.mailBusy ? "메일을 읽는 중" : "메일을 읽지 못했다")) +
+    '<div class="note">읽음 표시는 바꾸지 않는다. 머리글만 읽고 본문은 읽지 않는다.</div>', unreadSum]);
+  ["contacts", "waiting"].forEach(k => lists[k] && fwd.push(listSec(lists[k])));
   fwd.push(["s-mw", "답장 밀린 메일", M ? mw.length + "건" : "", !M ? empty(S.mailBusy ? "메일을 읽는 중" : "메일을 읽지 못했다") :
     (mw.map(m => mailRow(m, true)).join("") || empty(okBoxes.length ? "밀린 답장 없음" : "읽을 수 있는 메일함이 없다")) +
     '<div class="note">받은 지 ' + M.minDays + "일에서 " + M.maxDays + "일 사이이고 보낸 메일함에 답장 흔적이 없는 메일이다. 단체 발송과 자동 발송은 뺐다." +
@@ -367,20 +430,12 @@ function render() {
     ["s-pl", "문헌 파이프라인", "", pl || empty("표시할 내용 없음")],
   ]]);
 
-  // 정리, 기록
-  const out = D.outputs.items.map(o => '<div class="row"><span class="time" style="width:48px">' + esc(o.time) + '</span><span class="t">' + noteLink(o.path, o.name) + '</span><span class="m">' + esc(o.folder.split("/").slice(0, 2).join("/")) + "</span></div>").join("");
-  const rec = [["s-out", dayWord + " 손댄 문서", D.outputs.total + "건", out || empty("수정한 문서 없음")]];
-  lists.memo && rec.push(listSec(lists.memo));
+  // 정리, 기록 (설정에 따로 더 넣은 목록이 있을 때만 나온다)
+  const rec = [];
   D.lists.filter(l => !["contacts", "waiting", "memo"].includes(l.id)).forEach(l => rec.push(listSec(l)));
-  groups.push(["정리, 기록", rec]);
+  rec.length && groups.push(["정리, 기록", rec]);
 
-  // 메일
-  const unreadSum = M ? M.boxes.reduce((a, b) => a + (b.unread || 0), 0) : 0;
-  groups.push(["메일", [["s-mail", "메일 확인", M ? "안 읽음 " + unreadSum + "건, " + M.generated + " 기준" : "",
-    (M ? M.boxes.map(mailBox).join("") : empty(S.mailBusy ? "메일을 읽는 중" : "메일을 읽지 못했다")) +
-    '<div class="note">읽음 표시는 바꾸지 않는다. 머리글만 읽고 본문은 읽지 않는다.</div>', unreadSum]]]);
-
-  // 자동화
+    // 자동화
   const au = D.automation.map(r => '<div class="row"><span class="st ' + r.state + '"></span><span class="name">' + esc(r.name) + '</span><span class="t">' + esc(r.text) + "</span></div>").join("");
   const warn = D.automation.filter(r => r.state === "warn").length;
   groups.push(["자동화", [["s-au", "예약 작업", warn ? "확인 필요 " + warn + "건" : "이상 없음", au || empty("기록 없음"), warn, true]]]);
@@ -417,11 +472,29 @@ document.addEventListener("click", e => {
     const inp = document.querySelector('form[data-save="' + CSS.escape(t.id) + '"] input[name=title]'); inp.focus(); inp.select();
     return;
   }
+  const led = e.target.closest("[data-ledit]");
+  if (led) {
+    const row = led.closest(".row"), c = row.querySelector("input[type=checkbox]");
+    S.editing = true;
+    const id = c.dataset.li, line = c.dataset.line, raw = c.dataset.raw;
+    row.outerHTML = listEditForm(id, line, raw, row.querySelector(".t").textContent);
+    const inp = document.querySelector('form[data-lsave="' + CSS.escape(id) + '"][data-line="' + line + '"] input');
+    if (inp) { inp.focus(); inp.select(); }
+    return;
+  }
+  const lde = e.target.closest("[data-ldel]");
+  if (lde) {
+    const row = lde.closest(".row"), c = row.querySelector("input[type=checkbox]");
+    const what = row.querySelector(".t").textContent;
+    if (!armed(lde, "지울까?")) return toast("한 번 더 누르면 노트에서 줄을 지운다: " + what);
+    return post("/api/list/delete", { list: c.dataset.li, line: +c.dataset.line, raw: c.dataset.raw })
+      .then(() => { toast("지웠다: " + what); load(true); }).catch(er => toast(er.message));
+  }
   if (e.target.closest("[data-cancel]")) { S.editing = false; return render(); }
   const del = e.target.closest("[data-del]");
   if (del) {
     const t = findTask(del.dataset.del); if (!t) return;
-    if (!confirm("이 할 일을 구글 태스크에서 삭제한다. 되돌릴 수 없다.\n\n" + t.title)) return;
+    if (!armed(del, "지울까?")) return toast("한 번 더 누르면 구글 태스크에서 지운다: " + t.title);
     return post("/api/task/delete", { list: t.list, id: t.id }).then(() => { toast("삭제했다: " + t.title); load(true); }).catch(er => toast(er.message));
   }
   const o = e.target.closest("[data-open]");
@@ -433,7 +506,14 @@ document.addEventListener("click", e => {
   }
 });
 document.addEventListener("change", async e => {
-  const c = e.target; if (c.type !== "checkbox") return;
+  const c = e.target;
+  if (c.tagName === "SELECT" && c.name === "list") {  // 고른 목록을 기억하고 다른 추가 칸에도 맞춘다
+    S.addList = c.value;
+    Prefs.set("addList", c.value);
+    document.querySelectorAll('.add select[name="list"]').forEach(s => { s.value = c.value; });
+    return;
+  }
+  if (c.type !== "checkbox") return;
   const row = c.closest(".row"); row.classList.toggle("done", c.checked);
   try {
     if (c.dataset.task) await post("/api/task/toggle", { list: c.dataset.list, id: c.dataset.task, done: c.checked });
@@ -454,16 +534,29 @@ document.addEventListener("submit", async e => {
     } catch (er) { toast(er.message); }
     return;
   }
+  const ls = e.target.closest("[data-lsave]");
+  if (ls) {
+    e.preventDefault();
+    const text = ls.elements.text.value.trim();
+    if (!text) return toast("내용이 비어 있다.");
+    try {
+      await post("/api/list/update",
+        { list: ls.dataset.lsave, line: +ls.dataset.line, raw: ls.dataset.raw, text });
+      S.editing = false; await load(true);
+    } catch (er) { toast(er.message); }
+    return;
+  }
   const f = e.target.closest("[data-add]"); if (!f) return;
   e.preventDefault();
   const inp = f.querySelector("input"), text = inp.value.trim(); if (!text) return;
   const kind = f.dataset.add; inp.disabled = true;
   // 날짜 칸을 손대지 않았으면 글 속의 날짜("12/15", "내일")가 먼저다. 칸을 바꿨으면 그 값이 먼저다. 칸을 비우면 기한 없이 넣는다.
   const dEl = f.elements.due, changed = !!dEl && dEl.value !== dEl.defaultValue;
-  const due = changed ? dEl.value : "", cleared = changed && !dEl.value, time = f.elements.time ? f.elements.time.value : "";
+  const due = changed ? dEl.value : "", cleared = changed && !dEl.value, time = f.elements.time ? f.elements.time.value : "",
+    list = f.elements.list ? f.elements.list.value : "";
   try {
     if (kind === "task-today" || kind === "task") {
-      const r = await post("/api/task/add", { text, date: S.date, today: kind === "task-today" && !cleared, due, time });
+      const r = await post("/api/task/add", { text, date: S.date, today: kind === "task-today" && !cleared, due, time, list });
       if (r.due && r.due !== S.date) toast(md(r.due) + " 기한으로 추가했다: " + r.title);
       else if (!r.due) toast("기한 없이 추가했다: " + r.title);
     }
@@ -475,14 +568,14 @@ document.addEventListener("submit", async e => {
 document.addEventListener("toggle", e => {
   if (e.target.tagName !== "DETAILS" || !e.target.id) return;
   openState[e.target.id] = e.target.open;
-  try { localStorage.setItem("openState", JSON.stringify(openState)); } catch (er) {}
+  Prefs.set("openState", JSON.stringify(openState));
 }, true);
 $("#prev").onclick = () => go(addDays(S.date, -1));
 $("#next").onclick = () => go(addDays(S.date, 1));
 $("#today").onclick = () => go(iso(new Date()));
 $("#pick").onchange = e => e.target.value && go(e.target.value);
 $("#refresh").onclick = () => { load(true); loadMail(true); };
-$("#hideDone").onclick = () => { S.hideDone = !S.hideDone; try { localStorage.setItem("hideDone", S.hideDone ? "1" : "0"); } catch (e) {} render(); };
+$("#hideDone").onclick = () => { S.hideDone = !S.hideDone; Prefs.set("hideDone", S.hideDone ? "1" : "0"); render(); };
 $("#snap").onclick = async () => {
   const b = $("#snap"); b.disabled = true;
   try {

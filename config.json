@@ -12,13 +12,66 @@
   "default_tasklist": "",
   "projects_dir": "02. Projects",
   "daily_notes_dir": "07. Area/Daily Notes",
-  "snapshot": { "auto_yesterday": true },
-  "mail": { "univ": true, "gmail": true, "reply_min_days": 2, "reply_max_days": 14 },
+  "snapshot": {
+    "auto_yesterday": true
+  },
+  "alarm": {
+    "lead_min": 10,
+    "meeting_lead_min": 30,
+    "meeting_words": [
+      "회의",
+      "면담",
+      "미팅",
+      "세미나",
+      "지도",
+      "상담",
+      "자문",
+      "심사",
+      "발표",
+      "간담회",
+      "워크숍",
+      "특강"
+    ]
+  },
+  "mail": {
+    "univ": true,
+    "gmail": true,
+    "reply_min_days": 2,
+    "reply_max_days": 14
+  },
   "lists": [
-    { "id": "contacts", "title": "연락할 사람", "file": "07. Area/Schedule/대시보드 - 연락할 사람.md" },
-    { "id": "waiting", "title": "회신, 전달 대기", "file": "07. Area/Schedule/대시보드 - 회신 전달 대기.md" },
-    { "id": "memo", "title": "메모, 소재 수집", "file": "07. Area/Schedule/대시보드 - 메모.md" }
+    {
+      "id": "contacts",
+      "title": "연락할 사람",
+      "file": "07. Area/Schedule/대시보드 - 연락할 사람.md"
+    },
+    {
+      "id": "waiting",
+      "title": "회신, 전달 대기",
+      "file": "07. Area/Schedule/대시보드 - 회신 전달 대기.md"
+    },
+    {
+      "id": "memo",
+      "title": "메모, 소재 수집",
+      "file": "07. Area/Schedule/대시보드 - 메모.md"
+    }
   ],
-  "outputs_exclude_dirs": ["00. System", "05. Zotero", "06. Templates", "Tags", "07. Area/Daily Notes", "07. Area/Schedule", "01. Reference Notes/Notion", "07. Area/Private/네이버 블로그"],
-  "outputs_exts": ["md", "docx", "hwp", "hwpx", "pptx", "xlsx"]
+  "outputs_exclude_dirs": [
+    "00. System",
+    "05. Zotero",
+    "06. Templates",
+    "Tags",
+    "07. Area/Daily Notes",
+    "07. Area/Schedule",
+    "01. Reference Notes/Notion",
+    "07. Area/Private/네이버 블로그"
+  ],
+  "outputs_exts": [
+    "md",
+    "docx",
+    "hwp",
+    "hwpx",
+    "pptx",
+    "xlsx"
+  ]
 }

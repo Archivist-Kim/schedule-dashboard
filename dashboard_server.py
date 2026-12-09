@@ -255,6 +255,12 @@ class H(BaseHTTPRequestHandler):
             elif path == "/api/list/toggle":
                 collect.list_toggle(VAULT, LISTS[body["list"]], int(body["line"]),
                                     str(body["raw"]), bool(body["done"]))
+            elif path == "/api/list/update":
+                collect.list_update(VAULT, LISTS[body["list"]], int(body["line"]),
+                                    str(body["raw"]), str(body.get("text", "")))
+            elif path == "/api/list/delete":
+                collect.list_delete(VAULT, LISTS[body["list"]], int(body["line"]),
+                                    str(body["raw"]))
             elif path == "/api/open":
                 rel = str(body.get("path", ""))
                 full = os.path.normpath(os.path.join(VAULT, rel))
