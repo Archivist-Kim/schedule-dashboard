@@ -345,8 +345,8 @@ function evEditForm(e) {
   return '<form class="add edit" data-ev-save="' + esc(e.id) + '" data-cal="' + esc(e.calId) + '">' +
     '<input name="title" value="' + esc(e.title) + '" autocomplete="off">' +
     '<input type="date" name="date" value="' + esc(e.start) + '" aria-label="날짜" title="날짜">' +
-    '<input type="time" name="time" value="' + esc(e.time) + '" aria-label="시작 시간" title="시작 시간(비우면 종일 일정)">' +
-    '<input type="time" name="endTime" value="' + esc(e.endTime) + '" aria-label="끝 시간" title="끝 시간">' +
+    '<input type="time" name="time"' + step5(e.time) + ' value="' + esc(e.time) + '" aria-label="시작 시간" title="시작 시간(비우면 종일 일정)">' +
+    '<input type="time" name="endTime"' + step5(e.endTime) + ' value="' + esc(e.endTime) + '" aria-label="끝 시간" title="끝 시간">' +
     '<button class="btn">저장</button><button type="button" class="btn" data-ev-cancel="1">취소</button></form>';
 }
 /* 일정을 고칠 권한이 아직 없을 때 받는 길을 보여 준다 */
@@ -415,7 +415,7 @@ function editForm(t) {
   const st = taskTime(t);
   return '<form class="add edit" data-save="' + esc(t.id) + '"><input name="title" value="' + esc(st.text) + '" autocomplete="off">' +
     '<input type="date" name="due" value="' + esc(t.due) + '" aria-label="기한 날짜" title="기한 날짜(비우면 기한 없음)">' +
-    '<input type="time" name="time" value="' + esc(st.time) + '" aria-label="시간(선택)" title="시간(비우면 시간 없음)">' +
+    '<input type="time" name="time"' + step5(st.time) + ' value="' + esc(st.time) + '" aria-label="시간(선택)" title="시간(비우면 시간 없음)">' +
     '<button class="btn">저장</button><button type="button" class="btn" data-cancel="1">취소</button></form>';
 }
 function listEditForm(id, line, raw, text) {
@@ -477,6 +477,10 @@ function mailBox(b) {
   }
   return h;
 }
+/* 시간 칸은 5분 단위로 움직인다. 다만 이미 들어 있는 값이 5의 배수가 아니면
+   그 칸만 단위를 풀어 둔다. 그러지 않으면 그 일정을 고쳐 저장할 수 없다. */
+const STEP5 = ' step="300"';
+const step5 = v => (v && +String(v).slice(3) % 5) ? "" : STEP5;
 const noteLink = (path, label) => '<a class="lnk" data-open="' + esc(path) + '">' + esc(label) + "</a>";
 /* 할 일 목록이 둘 이상이면 어디에 넣을지 고르는 칸을 둔다. 고른 값은 기억한다. */
 function listSelect() {
@@ -499,12 +503,12 @@ function calSelect() {
 const evBox = () => (S.data.events.cals || []).length
   ? '<form class="add ev" data-add="event"><input name="text" placeholder="일정 추가 (시간을 비우면 종일)" autocomplete="off">' +
     calSelect() + '<input type="date" name="date" value="' + esc(S.date) + '" aria-label="날짜" title="날짜">' +
-    '<input type="time" name="time" aria-label="시작 시간(선택)" title="시작 시간. 비우면 종일 일정이다">' +
-    '<input type="time" name="endTime" aria-label="끝 시간(선택)" title="끝 시간. 비우면 시작 시간과 같게 둔다">' +
+    '<input type="time" name="time" step="300" aria-label="시작 시간(선택)" title="시작 시간. 비우면 종일 일정이다">' +
+    '<input type="time" name="endTime" step="300" aria-label="끝 시간(선택)" title="끝 시간. 비우면 시작 시간과 같게 둔다">' +
     '<button class="btn">추가</button></form>'
   : "";
 const addBox = (kind, ph, due) => '<form class="add" data-add="' + kind + '"><input name="text" placeholder="' + esc(ph) + '" autocomplete="off">' +
-  (due === undefined ? "" : listSelect() + '<input type="date" name="due" value="' + esc(due) + '" aria-label="기한 날짜" title="기한 날짜"><input type="time" name="time" aria-label="시간(선택)" title="시간(선택)">') +
+  (due === undefined ? "" : listSelect() + '<input type="date" name="due" value="' + esc(due) + '" aria-label="기한 날짜" title="기한 날짜"><input type="time" name="time" step="300" aria-label="시간(선택)" title="시간(선택)">') +
   '<button class="btn">추가</button></form>';
 const empty = s => '<div class="empty">' + s + "</div>";
 const left = a => a.filter(x => !x.done).length;
