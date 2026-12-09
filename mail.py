@@ -25,6 +25,17 @@ from google_api import GoogleError
 
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+# 휴지통까지만 되는 권한이다. 영구 삭제에는 더 넓은 권한이 필요한데 받지 않는다.
+GMAIL_MODIFY = "https://www.googleapis.com/auth/gmail.modify"
+
+
+def gmail_can_read(g):
+    sc = g.scopes()
+    return GMAIL_SCOPE in sc or GMAIL_MODIFY in sc
+
+
+def gmail_can_trash(g):
+    return GMAIL_MODIFY in g.scopes()
 _FIELDS = ("(BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES "
            "LIST-UNSUBSCRIBE PRECEDENCE AUTO-SUBMITTED)] FLAGS)")
 _BULK_LOCAL = re.compile(r"(no[-_.]?reply|do[-_.]?not[-_.]?reply|newsletter|mailer|notice|notification|"
@@ -338,7 +349,7 @@ _G_META = [("format", "metadata")] + [("metadataHeaders", h) for h in
 def collect_gmail(g, min_days, max_days):
     if not g.connected():
         return {"box": "Gmail", "state": "noauth"}
-    if GMAIL_SCOPE not in g.scopes():
+    if not gmail_can_read(g):
         return {"box": "Gmail", "state": "noscope"}
     me = g.api("GET", GMAIL + "/profile").get("emailAddress", "").lower()
     unread = g.api("GET", GMAIL + "/labels/INBOX").get("threadsUnread", 0)
@@ -368,7 +379,8 @@ def collect_gmail(g, min_days, max_days):
         if age < min_days or age > max_days:
             continue
         waiting.append(_row("Gmail", last, link + th["id"]))
-    return {"box": "Gmail", "state": "ok", "unread": unread, "unreadRecent": unread_rows, "waiting": waiting}
+    return {"box": "Gmail", "state": "ok", "unread": unread, "unreadRecent": unread_rows,
+            "waiting": waiting, "canTrash": gmail_can_trash(g)}
 
 
 # ───────────── 넘긴 메일 기록 ─────────────
@@ -402,7 +414,14 @@ def _imap_trash_one(P, M, msgid, uid):
     M.expunge()                                # 받은 편지함에서만 지운다. 사본은 휴지통에 있다
 
 
-def trash_mail(vault, box, msgid, uid):
+def trash_mail(vault, g, box, msgid, uid):
+    if box == "Gmail":
+        if not gmail_can_trash(g):
+            raise RuntimeError("지메일을 지울 권한이 없다. 화면의 \"지우기 권한 추가\"를 누른다.")
+        if not str(uid).strip():
+            raise ValueError("그 메일을 찾지 못했다. 화면을 갱신한 뒤 다시 시도한다.")
+        g.api("POST", GMAIL + "/messages/" + str(uid).strip() + "/trash")
+        return
     if box not in TRASHABLE:
         raise ValueError(box + " 메일함은 앱에서 지울 수 없다.")
     P = _univ(vault)
@@ -483,8 +502,9 @@ def collect(cfg, vault, g, here, store, univ_retry=False):
             if not r.get("link"):
                 r["link"] = u
     for b in boxes:
+        ok = b.get("box") in TRASHABLE or bool(b.get("canTrash"))
         for r in b.get("unreadRecent", []) + b.get("waiting", []):
-            r["canTrash"] = b.get("box") in TRASHABLE
+            r["canTrash"] = ok
     gone = load_dismissed(here)
     waiting = [w for b in boxes for w in b.get("waiting", []) if w["id"] not in gone]
     waiting.sort(key=lambda w: w["date"])

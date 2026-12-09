@@ -203,7 +203,15 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, get_mail(refresh=q.get("refresh", ["0"])[0] == "1",
                                                  univ_retry=q.get("univ_retry", ["0"])[0] == "1"))
             if u.path == "/auth/start":
-                extra = [mail.GMAIL_SCOPE] if (q.get("gmail", ["0"])[0] == "1" or mail.GMAIL_SCOPE in G.scopes()) else []
+                # gmail=1 읽기만, gmail=modify 휴지통까지. 한 번 받은 권한은 계속 달고 간다.
+                want = q.get("gmail", ["0"])[0]
+                have = G.scopes()
+                if want == "modify" or mail.GMAIL_MODIFY in have:
+                    extra = [mail.GMAIL_MODIFY]
+                elif want == "1" or mail.GMAIL_SCOPE in have:
+                    extra = [mail.GMAIL_SCOPE]
+                else:
+                    extra = []
                 url = G.start_login(f"http://127.0.0.1:{PORT}/", extra)
                 _mail["ts"] = 0
                 self.send_response(302)
@@ -299,7 +307,7 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True})
             elif path == "/api/mail/trash":
                 # 휴지통으로 옮기기만 한다. 영구 삭제는 하지 않는다.
-                mail.trash_mail(VAULT, str(body["box"]), str(body.get("msgid", "")),
+                mail.trash_mail(VAULT, G, str(body["box"]), str(body.get("msgid", "")),
                                 str(body.get("uid", "")))
                 mid = str(body.get("id", ""))
                 with _mail_lock:

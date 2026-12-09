@@ -433,6 +433,9 @@ EDITS = [
     ('location.href = "obsidian://open?vault=" + encodeURIComponent(S.data.vaultName) + "&file=" + encodeURIComponent(r.path.replace(/\\.md$/i, ""));',
      'openObsidian(r.path.replace(/\\.md$/i, ""));', 1),
 
+    ('href="/auth/start?gmail=modify"',
+     'href="http://127.0.0.1:%d/auth/start?gmail=modify"' % PORT, 1),
+
     ('href="/auth/start?gmail=1"',
      'href="http://127.0.0.1:%d/auth/start?gmail=1"' % PORT, 1),
 

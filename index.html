@@ -321,6 +321,12 @@ function mailRow(m, dismissable) {
     (dismissable ? '<button class="mini" data-dismiss="' + esc(m.id) + '" title="답장이 필요 없는 메일로 넘긴다">넘김</button>' : "") +
     (m.canTrash ? '<button class="mini" data-trash="' + esc(m.id) + '" title="메일함의 휴지통으로 옮긴다. 영구 삭제가 아니다">휴지통</button>' : "") + "</div>";
 }
+/* 지메일은 읽기 권한만으로는 지울 수 없다. 권한을 더 받는 길을 어느 상태에서나 보여 준다. */
+function gmailTrashLink(b) {
+  if (b.box !== "Gmail" || b.canTrash) return "";
+  return ' <a class="mini" href="/auth/start?gmail=modify" style="text-decoration:none"' +
+    ' title="지메일을 휴지통으로 옮길 권한을 더 받는다. 영구 삭제 권한은 받지 않는다">지우기 권한 추가</a>';
+}
 function mailBox(b) {
   /* 메일함 이름을 누르면 웹메일이 열린다. 주소는 config.json 의 mail.webmail 에서 온다. */
   const tag = b.url
@@ -328,10 +334,10 @@ function mailBox(b) {
     : '<span class="tag">' + esc(b.box) + "</span>";
   let h = '<div class="boxline">' + tag;
   if (b.state === "ok") {
-    h += "안 읽은 메일 <b>" + b.unread + "</b>건</div>";
+    h += "안 읽은 메일 <b>" + b.unread + "</b>건" + gmailTrashLink(b) + "</div>";
     h += b.unreadRecent.length ? b.unreadRecent.map(m => mailRow(m)).join("") : empty("최근 " + S.mail.maxDays + "일 안에 안 읽은 메일 없음");
   } else if (b.state === "noscope") {
-    h += '지메일 읽기 권한이 아직 없다 <a class="mini" href="/auth/start?gmail=1" style="text-decoration:none">지메일 권한 추가</a></div>' +
+    h += '지메일 읽기 권한이 아직 없다 <a class="mini" href="/auth/start?gmail=1" style="text-decoration:none">지메일 권한 추가</a>' + gmailTrashLink(b) + "</div>" +
       '<div class="note">구글 로그인 화면이 한 번 더 뜬다. 구글 클라우드 프로젝트에서 Gmail API가 꺼져 있으면 연결 뒤 여기에 안내가 나온다.</div>';
   } else if (b.state === "noauth") {
     h += "구글 연결 후 표시된다</div>";
@@ -342,7 +348,7 @@ function mailBox(b) {
         : "A대학 앱 비밀번호는 2주 동안 접속이 없으면 자동 삭제된다. 웹메일에서 다시 발급하고 tools 폴더의 univmail-setup.bat 으로 저장한 뒤 다시 시도를 누른다.")
       + " 계정 잠금을 피하려고 그 전에는 서버에 접속하지 않는다.</div>";
   } else {
-    h += '<span class="err">읽지 못했다</span> <button class="mini" data-mail-refresh="1">다시 시도</button></div><div class="note">' + esc(b.error || "") + "</div>";
+    h += '<span class="err">읽지 못했다</span> <button class="mini" data-mail-refresh="1">다시 시도</button>' + gmailTrashLink(b) + '</div><div class="note">' + esc(b.error || "") + "</div>";
   }
   return h;
 }
