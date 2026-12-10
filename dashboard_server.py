@@ -362,7 +362,10 @@ class H(BaseHTTPRequestHandler):
                 due = str(body.get("due") or "")
                 if due:
                     due = date.fromisoformat(due).isoformat()
-                G.task_update(str(body["list"]), str(body["id"]), title, due)
+                dl = str(body.get("deadline") or "")
+                if dl:
+                    dl = date.fromisoformat(dl).isoformat()
+                G.task_update(str(body["list"]), str(body["id"]), title, due, dl)
             elif path == "/api/launch":
                 # config.json 의 quick 목록에 적힌 것만 연다. 화면이 보낸 경로는 쓰지 않는다.
                 items = load_config().get("quick", [])
@@ -441,10 +444,14 @@ class H(BaseHTTPRequestHandler):
                     title = title + "(" + tm.zfill(5) + ")"
                     if not due:
                         due = base
+                dl = str(body.get("deadline") or "")
+                if dl:
+                    dl = date.fromisoformat(dl).isoformat()
                 lid = body.get("list") or CONFIG.get("default_tasklist") or "@default"
-                G.task_add(lid, title, due.isoformat() if due else None)
+                G.task_add(lid, title, due.isoformat() if due else None, dl)
                 drop_cache()
-                return self._send(200, {"ok": True, "due": due.isoformat() if due else "", "title": title})
+                return self._send(200, {"ok": True, "due": due.isoformat() if due else "",
+                                        "title": title, "deadline": dl})
             elif path == "/api/list/add":
                 collect.list_add(VAULT, LISTS[body["list"]], str(body.get("text", "")))
             elif path == "/api/list/toggle":

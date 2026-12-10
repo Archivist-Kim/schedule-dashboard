@@ -316,17 +316,33 @@ class Google:
         return (TASKS + "/lists/" + urllib.parse.quote(list_id, safe="") +
                 "/tasks/" + urllib.parse.quote(task_id, safe=""))
 
-    def task_update(self, list_id, task_id, title, due):
-        """제목과 기한을 바꾼다. due 가 빈 값이면 기한을 지운다."""
-        body = {"title": title, "due": (due + "T00:00:00.000Z") if due else None}
+    @staticmethod
+    def _deadline_body(day):
+        """'2026-12-20' 을 구글이 받는 마감기한 모양으로. 빈 값이면 None, 곧 지우기다.
+
+        마감기한은 태스크 API 문서에 없는 필드지만 실제로 읽고 쓴다. 받아 주는
+        모양은 {"date": {"year": …, "month": …, "day": …}} 하나뿐이다. 날짜만
+        남고, dateTime 으로 보내면 거부 없이 무시되므로 쓰지 않는다.
+        """
+        if not day:
+            return None
+        y, m, d = (int(x) for x in str(day)[:10].split("-"))
+        return {"date": {"year": y, "month": m, "day": d}}
+
+    def task_update(self, list_id, task_id, title, due, deadline=""):
+        """제목, 기한, 마감기한을 바꾼다. 날짜 칸이 비어 있으면 그 날짜를 지운다."""
+        body = {"title": title, "due": (due + "T00:00:00.000Z") if due else None,
+                "deadline": self._deadline_body(deadline)}
         return self.api("PATCH", self._task_url(list_id, task_id), body=body)
 
     def task_delete(self, list_id, task_id):
         return self.api("DELETE", self._task_url(list_id, task_id))
 
-    def task_add(self, list_id, title, due=None):
+    def task_add(self, list_id, title, due=None, deadline=""):
         body = {"title": title}
         if due:
             body["due"] = due + "T00:00:00.000Z"
+        if deadline:
+            body["deadline"] = self._deadline_body(deadline)
         return self.api("POST", TASKS + "/lists/" + urllib.parse.quote(list_id, safe="") + "/tasks",
                         body=body)
