@@ -101,6 +101,11 @@ summary small{font-weight:500;color:var(--muted);font-size:12px}
 .name{width:170px;flex:none;font-weight:600}
 .proj .t{font-weight:600}
 .proj .f{color:var(--muted);font-size:12px;display:block;font-weight:400}
+.row.news{align-items:flex-start}
+.row.news .t{font-weight:600}
+.row.news .f{color:var(--muted);font-size:12px;display:block;font-weight:400;margin-top:1px}
+.row.news .sum{display:block;font-weight:400;font-size:13px;line-height:1.5;margin-top:3px;color:var(--text)}
+.row.news .m{padding-top:2px}
 .chip{display:inline-block;font-size:11px;font-weight:600;border-radius:999px;padding:1px 8px;margin-left:4px;
   background:hsl(var(--h) 75% 90%);color:hsl(var(--h) 45% 26%)}
 @media (prefers-color-scheme: dark){.chip{background:hsl(var(--h) 32% 24%);color:hsl(var(--h) 60% 84%)}}
@@ -453,6 +458,38 @@ function listRow(it, id) {
     '<span class="t">' + esc(it.text) + '</span><span class="m">' + (age === null ? "" : age === 0 ? "오늘" : age + "일 전") + "</span>" +
     '<span class="acts"><button class="mini" data-ledit="1">수정</button><button class="mini" data-ldel="1">삭제</button></span></div>';
 }
+/* 연구 소식 한 줄. 제목에 원문 링크를 걸고, 원제와 요약을 아래에 붙인다. */
+function newsRow(n) {
+  const head = n.url
+    ? '<a class="lnk" target="_blank" rel="noopener" href="' + esc(n.url) + '">' + esc(n.title) + "</a>"
+    : esc(n.title);
+  return '<div class="row news"><span class="t">' + head +
+    (n.orig ? '<span class="f">' + esc(n.orig) + "</span>" : "") +
+    (n.summary ? '<span class="sum">' + esc(n.summary) + "</span>" : "") +
+    '</span><span class="m">' + esc([n.source, n.date].filter(Boolean).join(", ")) + "</span></div>";
+}
+/* 소식 묶음 하나를 그린다. 메일을 아직 못 읽었으면 그 사정을 적는다. */
+function newsSec(key, blank) {
+  const M = S.mail;
+  if (!M) return empty(S.mailBusy ? "메일을 읽는 중" : "메일을 읽지 못했다");
+  const N = M.news;
+  if (!N) return empty("연구 소식을 읽지 못했다");
+  const items = N[key] || [];
+  if (items.length) return items.map(newsRow).join("");
+  if (N.state === "none") return empty(blank);
+  if (N.state === "off") return empty("지메일 읽기 권한이 없다");
+  if (N.error) return empty(N.error);
+  return empty(blank);
+}
+/* 소식 묶음의 오른쪽에 붙는 설명. 언제 것인지, 몇 건인지 밝힌다. */
+function newsNote(key) {
+  const N = S.mail && S.mail.news;
+  if (!N) return "";
+  const n = (N[key] || []).length;
+  const when = N.date ? N.date : "";
+  const old = N.state === "cached" ? ", 저장해 둔 것" : "";
+  return (when ? when + " 기준, " : "") + n + "건" + old;
+}
 function mailRow(m, dismissable) {
   const subj = m.link ? '<a class="lnk" target="_blank" rel="noopener" href="' + esc(m.link) + '">' + esc(m.subject) + "</a>" : esc(m.subject);
   return '<div class="row"><span class="tag">' + esc(m.box) + '</span><span class="who" title="' + esc(m.addr) + '">' + esc(m.from) + '</span><span class="t">' + subj + '</span><span class="m">' +
@@ -655,7 +692,14 @@ function render() {
   const active = D.projects.filter(p => p.days !== null && p.days < 7).length;
   const pl = D.pipeline.map(r => '<div class="row"><span class="st ' + r.state + '"></span><span class="name">' + (r.path ? noteLink(r.path, r.name) : esc(r.name)) + '</span><span class="t">' + esc(r.text) + "</span></div>" +
     (r.notes ? r.notes.map(n => '<div class="row sub"><span class="t">' + noteLink(n.path, n.name) + '</span><span class="m">' + esc(n.date) + "</span></div>").join("") : "")).join("");
+  const newsLink = (S.mail && S.mail.news && S.mail.news.link)
+    ? ' <a class="mini lnk" target="_blank" rel="noopener" href="' + esc(S.mail.news.link) +
+      '" title="브리핑 메일 원본을 지메일에서 연다">메일</a>' : "";
   groups.push(["연구", [
+    ["s-rn", "기록관리 소식", newsNote("records") + newsLink,
+      newsSec("records", "아직 받은 연구소식 메일이 없다")],
+    ["s-rj", "해외 저널 소식", newsNote("journals"),
+      newsSec("journals", "아직 받은 연구소식 메일이 없다")],
     ["s-pr", "연구 과제", "최근 7일 활동 " + active + "개, 전체 " + D.projects.length + "개", pr || empty("과제 폴더 없음")],
     ["s-pl", "문헌 파이프라인", "", pl || empty("표시할 내용 없음")],
   ]]);

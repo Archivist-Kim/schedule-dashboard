@@ -20,6 +20,7 @@ sys.path.insert(0, HERE)
 
 import collect  # noqa: E402
 import mail  # noqa: E402
+import research  # noqa: E402
 import snapshot  # noqa: E402
 from google_api import CAL_EVENTS, Google, GoogleError  # noqa: E402
 
@@ -99,7 +100,14 @@ def get_mail(refresh=False, univ_retry=False):
     with _mail_lock:  # 한 번에 한 접속만. A대학 서버를 겹쳐 두드리지 않는다.
         if _mail["data"] and not refresh and time.time() - _mail["ts"] < MAIL_TTL:
             return _mail["data"]
-        _mail["data"] = mail.collect(load_config(), VAULT, G, HERE, STORE, univ_retry)
+        d = mail.collect(load_config(), VAULT, G, HERE, STORE, univ_retry)
+        # 연구 소식도 같은 지메일 접속으로 함께 가져온다. 실패해도 메일 쪽은 그대로 쓴다.
+        try:
+            d["news"] = research.collect(G, STORE)
+        except Exception as e:  # noqa: BLE001
+            d["news"] = {"state": "error", "error": str(e)[:200],
+                         "date": "", "records": [], "journals": []}
+        _mail["data"] = d
         _mail["ts"] = time.time()
         return _mail["data"]
 
