@@ -144,6 +144,8 @@ a.tag:hover{color:var(--accent);border-color:var(--accent)}
 @media (hover:none){.acts{opacity:1}}
 .acts.ghost{visibility:hidden}  /* 자리만 차지한다 */
 .add.edit{margin:4px 0}
+/* 분류 칸이 붙으면서 창이 좁을 때 제목 칸이 한 글자로 쪼그라들었다. 줄을 바꾸게 둔다. */
+.add.edit input[name=title]{flex:1 1 200px;min-width:140px}
 /* 오른쪽 끝 빠른 실행 띠. 평소에는 숨어 있다가 오른쪽 가장자리에 마우스를 대면 나온다. */
 .dockzone{position:fixed;right:0;top:0;bottom:0;width:16px;z-index:30}
 .dock{position:fixed;right:4px;top:50%;z-index:31;
@@ -437,9 +439,19 @@ function findTask(id) {
   const T = S.data.tasks;
   return [...T.today, ...T.overdue, ...T.upcoming, ...T.nodate].find(t => t.id === id);
 }
+/* 수정 칸에서 분류(할 일 목록)를 고르는 칸. 목록이 하나뿐이면 두지 않는다.
+   추가 칸의 listSelect() 와 달리 지금 그 일이 든 목록을 골라 둔다. */
+function editListSelect(cur) {
+  const ls = (S.data && S.data.tasks.lists) || [];
+  if (ls.length < 2) return "";
+  return '<select name="newList" aria-label="분류" title="다른 분류로 옮긴다">' +
+    ls.map(l => '<option value="' + esc(l.id) + '"' + (l.id === cur ? " selected" : "") +
+      ">" + esc(l.title) + "</option>").join("") + "</select>";
+}
 function editForm(t) {
   const st = taskTime(t);
   return '<form class="add edit" data-save="' + esc(t.id) + '"><input name="title" value="' + esc(st.text) + '" autocomplete="off">' +
+    editListSelect(t.list) +
     '<input type="date" name="due" value="' + esc(t.due) + '" aria-label="기한 날짜" title="기한 날짜(비우면 기한 없음)">' +
     '<input type="time" name="time"' + step5(st.time) + ' value="' + esc(st.time) + '" aria-label="시간(선택)" title="시간(비우면 시간 없음)">' +
     '<span class="flab">마감</span><input type="date" name="deadline" value="' + esc(t.deadline) + '" aria-label="마감기한" title="마감기한(비우면 지운다)">' +
@@ -973,7 +985,8 @@ document.addEventListener("submit", async e => {
     if (sv.elements.time.value) title = title + "(" + sv.elements.time.value + ")";
     try {
       await post("/api/task/update", { list: t.list, id: t.id, title, due: sv.elements.due.value,
-                                       deadline: sv.elements.deadline.value });
+                                       deadline: sv.elements.deadline.value,
+                                       newList: sv.elements.newList ? sv.elements.newList.value : "" });
       S.editing = false; await load(true);
     } catch (er) { toast(er.message); }
     return;

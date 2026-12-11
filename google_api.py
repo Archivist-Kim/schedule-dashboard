@@ -335,6 +335,15 @@ class Google:
                 "deadline": self._deadline_body(deadline)}
         return self.api("PATCH", self._task_url(list_id, task_id), body=body)
 
+    def task_move(self, list_id, task_id, dest_list):
+        """할 일을 다른 목록으로 옮긴다.
+
+        식별자가 그대로 남고 기한, 마감기한, 메모, 완료 여부도 따라간다.
+        옮기고 나면 원래 목록에는 남지 않는다.
+        """
+        return self.api("POST", self._task_url(list_id, task_id) +
+                        "/move?destinationTasklist=" + urllib.parse.quote(dest_list, safe=""))
+
     def task_delete(self, list_id, task_id):
         return self.api("DELETE", self._task_url(list_id, task_id))
 

@@ -370,7 +370,13 @@ class H(BaseHTTPRequestHandler):
                 dl = str(body.get("deadline") or "")
                 if dl:
                     dl = date.fromisoformat(dl).isoformat()
-                G.task_update(str(body["list"]), str(body["id"]), title, due, dl)
+                lid, tid = str(body["list"]), str(body["id"])
+                dest = str(body.get("newList") or "").strip()
+                if dest and dest != lid:
+                    # 분류를 바꾸면 먼저 옮긴다. 식별자는 그대로라 이어서 고칠 수 있다.
+                    G.task_move(lid, tid, dest)
+                    lid = dest
+                G.task_update(lid, tid, title, due, dl)
             elif path == "/api/launch":
                 # config.json 의 이 기기 목록에 적힌 것만 연다. 화면이 보낸 경로는 쓰지 않는다.
                 items = collect.my_quick(load_config())
