@@ -143,10 +143,15 @@ def grab_icon(target, slug):
 
 
 def save_quick(items):
-    """config.json 의 quick 목록만 바꿔 다시 쓴다."""
+    """config.json 에서 이 기기의 빠른 실행 목록(quick_machines[컴퓨터이름])만 바꿔 다시 쓴다.
+    다른 기기의 목록과 예전 공용 목록(quick)은 건드리지 않는다."""
+    if not collect.MACHINE:
+        raise ValueError("컴퓨터 이름을 알 수 없어 기기별 목록을 저장하지 못한다.")
     cfg = load_config(force=True)
     cfg = dict(cfg)
-    cfg["quick"] = items
+    per = dict(cfg.get("quick_machines", {}))
+    per[collect.MACHINE] = items
+    cfg["quick_machines"] = per
     tmp = CONFIG_PATH + ".tmp"
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
@@ -281,7 +286,7 @@ class H(BaseHTTPRequestHandler):
                 # 아이콘 그림을 한 번에 돌려준다. 앱판은 파일 경로로 못 읽으므로
                 # 이렇게 받아 쓴다. 쪽이 열릴 때 한 번만 부른다.
                 out = {}
-                for q in load_config().get("quick", []):
+                for q in collect.my_quick(load_config()):
                     name = str(q.get("icon", ""))
                     f = os.path.join(HERE, "icons", name + ".png")
                     if name and os.path.isfile(f):
@@ -367,8 +372,8 @@ class H(BaseHTTPRequestHandler):
                     dl = date.fromisoformat(dl).isoformat()
                 G.task_update(str(body["list"]), str(body["id"]), title, due, dl)
             elif path == "/api/launch":
-                # config.json 의 quick 목록에 적힌 것만 연다. 화면이 보낸 경로는 쓰지 않는다.
-                items = load_config().get("quick", [])
+                # config.json 의 이 기기 목록에 적힌 것만 연다. 화면이 보낸 경로는 쓰지 않는다.
+                items = collect.my_quick(load_config())
                 i = int(body.get("i", -1))
                 if not 0 <= i < len(items):
                     raise ValueError("그런 바로가기가 없다.")
@@ -385,10 +390,11 @@ class H(BaseHTTPRequestHandler):
                 target = os.path.normpath(target)
                 if not os.path.exists(target):
                     raise ValueError("고른 대상을 찾지 못했다.")
-                items = list(load_config(force=True).get("quick", []))
+                cfg = load_config(force=True)
+                items = collect.my_quick(cfg)
                 if any(os.path.normcase(q.get("path", "")) == os.path.normcase(target) for q in items):
                     raise ValueError("이미 들어 있다.")
-                used = {q.get("icon", "") for q in items}
+                used = collect.all_quick_icons(cfg)
                 n = 1
                 while ("quick-%d" % n) in used:
                     n += 1
@@ -400,7 +406,7 @@ class H(BaseHTTPRequestHandler):
                 drop_cache()
                 return self._send(200, {"ok": True, "name": name})
             elif path == "/api/quick/remove":
-                items = list(load_config(force=True).get("quick", []))
+                items = collect.my_quick(load_config(force=True))
                 i = int(body.get("i", -1))
                 if not 0 <= i < len(items):
                     raise ValueError("그런 바로가기가 없다.")
@@ -490,6 +496,31 @@ class H(BaseHTTPRequestHandler):
                             if b.get("box") == str(body["box"]) and isinstance(b.get("unread"), int):
                                 b["unread"] = max(0, b["unread"] - 1)
                 return self._send(200, {"ok": True})
+            elif path == "/api/mail/trash-many":
+                # 고른 것을 한꺼번에 휴지통으로 옮긴다. 영구 삭제는 하지 않는다.
+                raw = body.get("items")
+                if not isinstance(raw, list) or not raw:
+                    raise ValueError("고른 메일이 없다.")
+                if len(raw) > 50:
+                    raise ValueError("한 번에 50통까지만 옮긴다.")
+                items = [{"id": str(x.get("id", "")), "box": str(x.get("box", "")),
+                          "msgid": str(x.get("msgid", "")), "uid": str(x.get("uid", ""))}
+                         for x in raw if isinstance(x, dict) and str(x.get("id", ""))]
+                if not items:
+                    raise ValueError("고른 메일이 없다.")
+                res = mail.trash_many(VAULT, G, items)
+                gone = {r["id"] for r in res if r["ok"]}
+                with _mail_lock:
+                    d = _mail["data"]
+                    if d and gone:
+                        d["waiting"] = [w for w in d["waiting"] if w["id"] not in gone]
+                        for b in d["boxes"]:
+                            keep = [r for r in b.get("unreadRecent", []) if r["id"] not in gone]
+                            dropped = len(b.get("unreadRecent", [])) - len(keep)
+                            b["unreadRecent"] = keep
+                            if dropped and isinstance(b.get("unread"), int):
+                                b["unread"] = max(0, b["unread"] - dropped)
+                return self._send(200, {"ok": True, "results": res, "done": len(gone)})
             elif path == "/api/google/disconnect":
                 G.disconnect()
             else:

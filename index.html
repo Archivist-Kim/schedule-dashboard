@@ -73,6 +73,12 @@ summary small{font-weight:500;color:var(--muted);font-size:12px}
 .row .m{color:var(--muted);font-size:12px;white-space:nowrap}
 .row.done .t{text-decoration:line-through;color:var(--faint)}
 .row input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px;transform:translateY(2px);cursor:pointer;flex:none}
+.row .msel-gap{width:15px;flex:none}
+.bulk{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:2px 0 8px;font-size:12px;color:var(--muted)}
+.bulk label{display:flex;gap:5px;align-items:center;cursor:pointer}
+.bulk input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px;cursor:pointer}
+.bulk .bn{min-width:72px}
+.bulk .mini:disabled{opacity:.45;cursor:default}
 .row.sub{padding-left:22px}
 .time{font-variant-numeric:tabular-nums;color:var(--muted);width:92px;flex:none;font-size:13px}
 .dot{width:8px;height:8px;border-radius:50%;flex:none;transform:translateY(-1px);background:var(--faint)}
@@ -224,7 +230,7 @@ const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate()+n); return
 const diffDays = (a, b) => Math.round((parse(a) - parse(b)) / 86400000);
 const md = s => { const d = parse(s); return (d.getMonth()+1) + "/" + d.getDate() + " " + WD[d.getDay()]; };
 
-const S = { icons: {}, date: iso(new Date()), data: null, mail: null, mailBusy: false, calMonth: null, hideDone: false, busy: false, addList: "", addCal: "" };
+const S = { icons: {}, date: iso(new Date()), data: null, mail: null, mailBusy: false, calMonth: null, hideDone: false, busy: false, addList: "", addCal: "", msel: new Set() };
 /* 설정을 읽고 쓰는 통로. 기본은 이 기기의 localStorage 다.
    아티팩트판은 여기에 아티팩트 서버 저장을 덧대 기기끼리 맞춘다. */
 const Prefs = {
@@ -494,10 +500,41 @@ function newsNote(key) {
 }
 function mailRow(m, dismissable) {
   const subj = m.link ? '<a class="lnk" target="_blank" rel="noopener" href="' + esc(m.link) + '">' + esc(m.subject) + "</a>" : esc(m.subject);
-  return '<div class="row"><span class="tag">' + esc(m.box) + '</span><span class="who" title="' + esc(m.addr) + '">' + esc(m.from) + '</span><span class="t">' + subj + '</span><span class="m">' +
+  return '<div class="row">' +
+    (m.canTrash ? '<input type="checkbox" class="msel" data-msel="' + esc(m.id) + '"' +
+      (S.msel.has(m.id) ? " checked" : "") + ' title="골라서 한꺼번에 휴지통으로 옮긴다">' : '<span class="msel-gap"></span>') +
+    '<span class="tag">' + esc(m.box) + '</span><span class="who" title="' + esc(m.addr) + '">' + esc(m.from) + '</span><span class="t">' + subj + '</span><span class="m">' +
     (m.days === null ? "" : m.days === 0 ? "오늘" : m.days + "일 전") + "</span>" +
     (dismissable ? '<button class="mini" data-dismiss="' + esc(m.id) + '" title="답장이 필요 없는 메일로 넘긴다">넘김</button>' : "") +
     (m.canTrash ? '<button class="mini" data-trash="' + esc(m.id) + '" title="메일함의 휴지통으로 옮긴다. 영구 삭제가 아니다">휴지통</button>' : "") + "</div>";
+}
+/* 고른 메일을 한꺼번에 휴지통으로 옮기는 줄. 옮길 수 있는 메일이 있을 때만 나온다.
+   칸의 수치는 syncBulk() 가 채운다. 화면 전체를 다시 그리지 않으려는 것이다. */
+function mailBulk(mails) {
+  const ids = mails.filter(m => m.canTrash).map(m => m.id);
+  if (!ids.length) return "";
+  return '<div class="bulk" data-ids="' + esc(ids.join(" ")) + '">' +
+    '<label><input type="checkbox" data-mall="1"> 전체 선택</label>' +
+    '<span class="bn"></span>' +
+    '<button class="mini" data-mbulk="1" title="고른 메일을 메일함의 휴지통으로 옮긴다. 영구 삭제가 아니다">휴지통으로</button>' +
+    '<button class="mini" data-mclear="1">선택 해제</button></div>';
+}
+/* 고른 수만 고쳐 그린다. 체크 한 번에 화면을 통째로 다시 그리면 보던 자리를 잃는다. */
+function syncBulk() {
+  document.querySelectorAll(".bulk").forEach(bar => {
+    const ids = (bar.dataset.ids || "").split(" ").filter(Boolean);
+    const n = ids.filter(i => S.msel.has(i)).length;
+    bar.querySelector(".bn").textContent = n ? "고른 것 " + n + "건" : "고른 것 없음";
+    const all = bar.querySelector("[data-mall]");
+    all.checked = n > 0 && n === ids.length;
+    all.indeterminate = n > 0 && n < ids.length;
+    const btn = bar.querySelector("[data-mbulk]");
+    btn.disabled = !n;
+    delete btn.dataset.armed;
+    btn.textContent = "휴지통으로";
+    btn.classList.remove("danger");
+    bar.querySelector("[data-mclear]").disabled = !n;
+  });
 }
 /* 지메일은 읽기 권한만으로는 지울 수 없다. 권한을 더 받는 길을 어느 상태에서나 보여 준다. */
 function gmailTrashLink(b) {
@@ -677,11 +714,12 @@ function render() {
   const out = D.outputs.items.map(o => '<div class="row"><span class="time" style="width:48px">' + esc(o.time) + '</span><span class="t">' + noteLink(o.path, o.name) + '</span><span class="m">' + esc(o.folder.split("/").slice(0, 2).join("/")) + "</span></div>").join("");
   fwd.push(["s-out", dayWord + " 손댄 문서", D.outputs.total + "건", out || empty("수정한 문서 없음")]);
   lists.memo && fwd.push(listSec(lists.memo));
+  const unreadAll = M ? [].concat(...M.boxes.map(b => b.unreadRecent || [])) : [];
   fwd.push(["s-mail", "메일 확인", M ? "안 읽음 " + unreadSum + "건, " + M.generated + " 기준" : "",
-    (M ? M.boxes.map(mailBox).join("") : empty(S.mailBusy ? "메일을 읽는 중" : "메일을 읽지 못했다")) +
+    (M ? mailBulk(unreadAll) + M.boxes.map(mailBox).join("") : empty(S.mailBusy ? "메일을 읽는 중" : "메일을 읽지 못했다")) +
     '<div class="note">읽음 표시는 바꾸지 않는다. 머리글만 읽고 본문은 읽지 않는다.</div>', unreadSum]);
   fwd.push(["s-mw", "답장 밀린 메일", M ? mw.length + "건" : "", !M ? empty(S.mailBusy ? "메일을 읽는 중" : "메일을 읽지 못했다") :
-    (mw.map(m => mailRow(m, true)).join("") || empty(okBoxes.length ? "밀린 답장 없음" : "읽을 수 있는 메일함이 없다")) +
+    (mailBulk(mw) + mw.map(m => mailRow(m, true)).join("") || empty(okBoxes.length ? "밀린 답장 없음" : "읽을 수 있는 메일함이 없다")) +
     '<div class="note">받은 지 ' + M.minDays + "일에서 " + M.maxDays + "일 사이이고 보낸 메일함에 답장 흔적이 없는 메일이다. 단체 발송과 자동 발송은 뺐다." +
     (missing.length ? " " + missing.join(", ") + " 메일함은 빠져 있다." : "") + "</div>", mw.length, true]);
   ["contacts", "waiting"].forEach(k => lists[k] && fwd.push(listSec(lists[k])));
@@ -728,6 +766,12 @@ function render() {
   const y = $("main").scrollTop;
   $("#content").innerHTML = html; $("#nav").innerHTML = nav;
   $("main").scrollTop = y;
+  /* 사라진 메일은 고른 목록에서도 뺀다. 그러지 않으면 옛 번호가 쌓인다. */
+  if (S.msel.size) {
+    const live = new Set([].concat(...[...document.querySelectorAll("[data-msel]")].map(x => x.dataset.msel)));
+    [...S.msel].forEach(i => { if (!live.has(i)) S.msel.delete(i); });
+  }
+  syncBulk();
 }
 
 /* ── 조작 ── */
@@ -736,6 +780,38 @@ document.addEventListener("click", e => {
   const g = e.target.closest("[data-go]"); if (g) return go(g.dataset.go);
   if (e.target.closest("[data-univ-retry]")) return loadMail(true, true);
   if (e.target.closest("[data-mail-refresh]")) return loadMail(true);
+  if (e.target.closest("[data-mclear]")) {
+    S.msel.clear();
+    document.querySelectorAll("[data-msel]").forEach(x => { x.checked = false; });
+    return syncBulk();
+  }
+  const mb = e.target.closest("[data-mbulk]");
+  if (mb) {
+    const ids = (mb.closest(".bulk").dataset.ids || "").split(" ").filter(Boolean).filter(i => S.msel.has(i));
+    const all = (S.mail.waiting || []).concat(...(S.mail.boxes || []).map(b => b.unreadRecent || []));
+    const picked = ids.map(i => all.find(x => x.id === i)).filter(Boolean);
+    if (!picked.length) return toast("고른 메일을 찾지 못했다. 갱신한 뒤 다시 시도한다.");
+    if (!armed(mb, picked.length + "통 옮길까?")) return toast("한 번 더 누르면 " + picked.length + "통을 휴지통으로 옮긴다. 영구 삭제가 아니다.");
+    mb.disabled = true;
+    return post("/api/mail/trash-many", { items: picked.map(m => ({ id: m.id, box: m.box, msgid: m.msgid || "", uid: m.uid || "" })) })
+      .then(r => {
+        const gone = new Set((r.results || []).filter(x => x.ok).map(x => x.id));
+        gone.forEach(i => S.msel.delete(i));
+        S.mail.waiting = (S.mail.waiting || []).filter(w => !gone.has(w.id));
+        (S.mail.boxes || []).forEach(b => {
+          const before = (b.unreadRecent || []).length;
+          b.unreadRecent = (b.unreadRecent || []).filter(x => !gone.has(x.id));
+          const dropped = before - b.unreadRecent.length;
+          if (dropped && typeof b.unread === "number") b.unread = Math.max(0, b.unread - dropped);
+        });
+        render();
+        const bad = (r.results || []).filter(x => !x.ok);
+        toast(bad.length ? gone.size + "통을 옮겼다. " + bad.length + "통은 실패했다: " + bad[0].error
+                         : gone.size + "통을 휴지통으로 옮겼다.");
+        mailSoon();
+      })
+      .catch(er => { mb.disabled = false; toast(er.message); });
+  }
   const tr = e.target.closest("[data-trash]");
   if (tr) {
     const id = tr.dataset.trash;
@@ -857,6 +933,18 @@ document.addEventListener("change", async e => {
     return;
   }
   if (c.type !== "checkbox") return;
+  if (c.dataset.msel !== undefined) {   // 메일 고르기. 같은 메일이 두 구역에 함께 보일 수 있다
+    const id = c.dataset.msel;
+    if (c.checked) S.msel.add(id); else S.msel.delete(id);
+    document.querySelectorAll('[data-msel="' + CSS.escape(id) + '"]').forEach(x => { x.checked = c.checked; });
+    return syncBulk();
+  }
+  if (c.dataset.mall !== undefined) {   // 그 구역의 지울 수 있는 메일을 모두 고르거나 푼다
+    const ids = (c.closest(".bulk").dataset.ids || "").split(" ").filter(Boolean);
+    ids.forEach(i => { if (c.checked) S.msel.add(i); else S.msel.delete(i); });
+    document.querySelectorAll("[data-msel]").forEach(x => { x.checked = S.msel.has(x.dataset.msel); });
+    return syncBulk();
+  }
   const row = c.closest(".row"); row.classList.toggle("done", c.checked);
   try {
     if (c.dataset.task) await post("/api/task/toggle", { list: c.dataset.list, id: c.dataset.task, done: c.checked });

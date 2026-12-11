@@ -10,6 +10,25 @@ from datetime import date, datetime, time as dtime, timedelta
 from google_api import CAL_EVENTS, GoogleError, NotConnected
 
 WD = "월화수목금토일"
+MACHINE = os.environ.get("COMPUTERNAME", "")
+
+
+def my_quick(cfg):
+    """이 기기의 빠른 실행 목록. 기기마다 quick_machines[컴퓨터이름] 에 따로 둔다.
+    아직 없으면 예전 공용 목록(quick)에서 이 기기에 실제로 있는 것만 보여 준다.
+    띠에 넣거나 빼는 순간 이 목록이 이 기기 몫으로 저장된다."""
+    own = cfg.get("quick_machines", {}).get(MACHINE)
+    if own is not None:
+        return list(own)
+    return [q for q in cfg.get("quick", []) if os.path.exists(q.get("path", ""))]
+
+
+def all_quick_icons(cfg):
+    """모든 기기의 띠에서 쓰는 아이콘 이름. 새 아이콘 이름이 겹치지 않게 한다."""
+    used = {q.get("icon", "") for q in cfg.get("quick", [])}
+    for items in cfg.get("quick_machines", {}).values():
+        used |= {q.get("icon", "") for q in items}
+    return used
 
 
 def local_tz():
@@ -521,7 +540,7 @@ def collect(cfg, vault, g, day):
     data["alarm"] = cfg.get("alarm", {})
     # 빠른 실행. 실제 경로는 서버만 안다. 화면에는 이름과 아이콘만 준다.
     data["quick"] = [{"name": q.get("name", ""), "icon": q.get("icon", "")}
-                     for q in cfg.get("quick", [])]
+                     for q in my_quick(cfg)]
     data["lists"] = [list_read(vault, s) for s in cfg.get("lists", [])]
     data["projects"] = collect_projects(vault, cfg.get("projects_dir", "02. Projects"))
     data["outputs"] = collect_outputs(vault, day, cfg.get("outputs_exclude_dirs", []),

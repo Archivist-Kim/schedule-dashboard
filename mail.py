@@ -399,7 +399,12 @@ def _imap_trash_one(P, M, msgid, uid):
         if typ == "OK" and data and data[0]:
             hits = [int(x) for x in data[0].split()]
     if not hits and str(uid).isdigit():
-        hits = [int(uid)]          # 메시지 번호가 없는 메일은 UID 로 찾는다
+        # 메시지 번호가 없는 메일은 UID 로 찾는다. 다만 그 UID 가 실제로 있는지
+        # 확인해야 한다. 없는 UID 로 MOVE 하면 서버가 조용히 OK 를 주기 때문에,
+        # 확인하지 않으면 옮기지도 않고 옮겼다고 말하게 된다.
+        typ, data = M.uid("FETCH", str(uid), "(UID)")
+        if typ == "OK" and data and data[0]:
+            hits = [int(uid)]
     if len(hits) != 1:
         raise ValueError("그 메일을 찾지 못했다. 화면을 갱신한 뒤 다시 시도한다.")
     u = str(hits[0])
@@ -440,6 +445,80 @@ def trash_mail(vault, g, box, msgid, uid):
             M.logout()
         except Exception:  # noqa: BLE001
             pass
+
+
+def _imap_box_connect(vault, box):
+    """A대학 또는 다음 메일함에 쓰기로 접속한다."""
+    P = _univ(vault)
+    if box == "다음":
+        creds = daum_credentials(vault)
+        if not creds or not creds[0]:
+            raise RuntimeError("저장된 다음 메일 계정이 없다.")
+        M = daum_connect(*creds)
+    else:
+        M, _cfg = P.connect_imap()
+    M.select("INBOX", readonly=False)   # 본문은 읽지 않으니 읽음 표시는 그대로다
+    return P, M
+
+
+def trash_many(vault, g, items):
+    """여러 통을 한꺼번에 휴지통으로 옮긴다. 영구 삭제가 아니다.
+
+    메일함마다 접속을 한 번만 연다. 한 통씩 지우면 IMAP 접속이 그만큼 열려
+    느리고, 계정 잠금을 부르기도 한다.
+
+    items 는 [{"id", "box", "msgid", "uid"}, …] 이다. 한 통이 실패해도 멈추지
+    않고 나머지를 계속 옮긴다. 돌려주는 것은 통마다
+    {"id", "ok", "error"} 한 줄씩이며, 보낸 순서를 지킨다.
+    """
+    out = {}
+    groups = {}
+    for it in items:
+        groups.setdefault(str(it.get("box", "")), []).append(it)
+
+    for box, rows in groups.items():
+        if box == "Gmail":
+            if not gmail_can_trash(g):
+                for it in rows:
+                    out[it["id"]] = "지메일을 지울 권한이 없다. 화면의 \"지우기 권한 추가\"를 누른다."
+                continue
+            for it in rows:
+                uid = str(it.get("uid") or "").strip()
+                try:
+                    if not uid:
+                        raise ValueError("그 메일을 찾지 못했다. 화면을 갱신한 뒤 다시 시도한다.")
+                    g.api("POST", GMAIL + "/messages/" + uid + "/trash")
+                    out[it["id"]] = ""
+                except Exception as e:  # noqa: BLE001  한 통의 실패가 나머지를 막지 않는다
+                    out[it["id"]] = str(e)[:200]
+            continue
+
+        if box not in TRASHABLE:
+            for it in rows:
+                out[it["id"]] = box + " 메일함은 앱에서 지울 수 없다."
+            continue
+
+        try:
+            P, M = _imap_box_connect(vault, box)
+        except Exception as e:  # noqa: BLE001  접속부터 막히면 그 메일함은 통째로 실패다
+            for it in rows:
+                out[it["id"]] = str(e)[:200]
+            continue
+        try:
+            for it in rows:
+                try:
+                    _imap_trash_one(P, M, str(it.get("msgid") or ""), str(it.get("uid") or ""))
+                    out[it["id"]] = ""
+                except Exception as e:  # noqa: BLE001
+                    out[it["id"]] = str(e)[:200]
+        finally:
+            try:
+                M.logout()
+            except Exception:  # noqa: BLE001
+                pass
+
+    return [{"id": it["id"], "ok": out.get(it["id"], "") == "",
+             "error": out.get(it["id"], "")} for it in items]
 
 
 def _dismiss_path(here):
