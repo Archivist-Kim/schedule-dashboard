@@ -22,6 +22,7 @@ import collect  # noqa: E402
 import mail  # noqa: E402
 import research  # noqa: E402
 import snapshot  # noqa: E402
+import suggest  # noqa: E402
 from google_api import CAL_EVENTS, Google, GoogleError  # noqa: E402
 
 CONFIG_PATH = os.path.join(HERE, "config.json")
@@ -307,8 +308,17 @@ class H(BaseHTTPRequestHandler):
                     threading.Thread(target=auto_snapshot_yesterday, daemon=True).start()
                 return self._send(200, get_data(day, refresh=q.get("refresh", ["0"])[0] == "1"))
             if u.path == "/api/mail":
-                return self._send(200, get_mail(refresh=q.get("refresh", ["0"])[0] == "1",
-                                                 univ_retry=q.get("univ_retry", ["0"])[0] == "1"))
+                d = get_mail(refresh=q.get("refresh", ["0"])[0] == "1",
+                             univ_retry=q.get("univ_retry", ["0"])[0] == "1")
+                # 목록에 넣을 만한 것을 함께 골라 보낸다. 메일과 할 일, 일정을 한자리에서
+                # 봐야 뽑히므로 여기서 만든다. 캐시에는 담지 않는다. 목록이 바뀌면 달라진다.
+                out = dict(d)
+                try:
+                    out["suggest"] = suggest.build(HERE, get_data(date.today()),
+                                                   d.get("waiting", []))
+                except Exception as e:  # noqa: BLE001  제안이 막혀도 메일은 보여 준다
+                    out["suggest"] = {"contacts": [], "waiting": [], "error": str(e)[:200]}
+                return self._send(200, out)
             if u.path == "/auth/start":
                 # gmail=1 읽기만, gmail=modify 휴지통까지. 한 번 받은 권한은 계속 달고 간다.
                 want = q.get("gmail", ["0"])[0]
@@ -481,6 +491,10 @@ class H(BaseHTTPRequestHandler):
                 if os.path.commonpath([full, VAULT]) != VAULT or not os.path.isfile(full):
                     raise ValueError("볼트 안의 파일이 아니다.")
                 os.startfile(full)  # noqa: S606
+                return self._send(200, {"ok": True})
+            elif path == "/api/suggest/skip":
+                # 제안 하나를 넘긴다. 목록에는 넣지 않고 다시 올리지만 않는다.
+                suggest.skip(HERE, str(body.get("key", "")))
                 return self._send(200, {"ok": True})
             elif path == "/api/mail/dismiss":
                 mail.dismiss(HERE, str(body["id"]))

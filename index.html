@@ -74,6 +74,10 @@ summary small{font-weight:500;color:var(--muted);font-size:12px}
 .row.done .t{text-decoration:line-through;color:var(--faint)}
 .row input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px;transform:translateY(2px);cursor:pointer;flex:none}
 .row .msel-gap{width:15px;flex:none}
+.row.sug{align-items:flex-start;opacity:.9}
+.row.sug .t{font-weight:500}
+.row.sug .f{display:block;font-weight:400;font-size:12px;color:var(--muted);margin-top:1px}
+.tag.sg{background:var(--accent-soft);color:var(--accent);border-color:transparent}
 .bulk{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:2px 0 8px;font-size:12px;color:var(--muted)}
 .bulk label{display:flex;gap:5px;align-items:center;cursor:pointer}
 .bulk input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px;cursor:pointer}
@@ -472,6 +476,17 @@ function armed(btn, label) {
   }, 4000);
   return false;
 }
+/* 목록에 넣을 만한 것으로 골라 둔 줄. 누르기 전에는 볼트 노트를 건드리지 않는다.
+   왜 떴는지 아래에 밝혀 둔다. 근거를 모르면 넣을지 말지도 정하지 못한다. */
+function sugRow(id, s) {
+  return '<div class="row sug" data-sugkey="' + esc(s.key) + '" data-suglist="' + esc(id) + '">' +
+    '<span class="tag sg">제안</span>' +
+    '<span class="t">' + esc(s.text) + '<span class="f">' + esc(s.why) + "</span></span>" +
+    '<span class="acts"><button class="mini" data-sugadd="1" title="이 목록에 넣는다">넣기</button>' +
+    '<button class="mini" data-sugskip="1" title="넣지 않고 다시 올리지도 않는다">넘김</button></span></div>';
+}
+const sugOf = id => ((S.mail && S.mail.suggest && S.mail.suggest[id]) || []);
+const sugHtml = id => sugOf(id).map(s => sugRow(id, s)).join("");
 function listRow(it, id) {
   const age = it.added ? diffDays(S.data.today, it.added) : null;
   return '<div class="row' + (it.done ? " done" : "") + '"><input type="checkbox" data-li="' + esc(id) + '" data-line="' + it.line + '" data-raw="' + esc(it.raw) + '"' + (it.done ? " checked" : "") + ">" +
@@ -714,8 +729,10 @@ function render() {
     ue += evRow(e);
   });
   const lists = Object.fromEntries(D.lists.map(l => [l.id, l]));
-  const listSec = l => ["s-l-" + l.id, l.title, countOf(l.items),
-    addBox("list:" + l.id, l.title + " 추가") + (l.items.map(i => listRow(i, l.id)).join("") || empty("비어 있음")) +
+  const listSec = l => ["s-l-" + l.id, l.title,
+    countOf(l.items) + (sugOf(l.id).length ? ", 제안 " + sugOf(l.id).length + "건" : ""),
+    addBox("list:" + l.id, l.title + " 추가") + sugHtml(l.id) +
+    (l.items.map(i => listRow(i, l.id)).join("") || empty("비어 있음")) +
     (l.exists ? '<div class="empty">' + noteLink(l.file, "옵시디언에서 열기") + "</div>" : ""), left(l.items)];
   const fwd = [["s-up", "앞으로 할 일", countOf([...T.upcoming, ...T.nodate]), need || up, left(T.upcoming) + left(T.nodate)]];
   const M = S.mail, mw = M ? M.waiting : [];
@@ -792,6 +809,30 @@ document.addEventListener("click", e => {
   const g = e.target.closest("[data-go]"); if (g) return go(g.dataset.go);
   if (e.target.closest("[data-univ-retry]")) return loadMail(true, true);
   if (e.target.closest("[data-mail-refresh]")) return loadMail(true);
+  const sg = e.target.closest(".row.sug");
+  if (sg && (e.target.closest("[data-sugadd]") || e.target.closest("[data-sugskip]"))) {
+    const id = sg.dataset.suglist, key = sg.dataset.sugkey;
+    const s = sugOf(id).find(x => x.key === key);
+    if (!s) return toast("그 제안을 찾지 못했다. 갱신한 뒤 다시 시도한다.");
+    const adding = !!e.target.closest("[data-sugadd]");
+    sg.querySelectorAll("button").forEach(b => { b.disabled = true; });
+    /* 넣든 넘기든 제안 목록에서는 빠진다. 메일은 10분에 한 번만 다시 읽으므로
+       서버 대답을 기다리지 않고 화면 쪽 목록에서도 빼 준다. */
+    const drop = () => { S.mail.suggest[id] = sugOf(id).filter(x => x.key !== key); };
+    const req = adding ? post("/api/list/add", { list: id, text: s.text })
+                       : post("/api/suggest/skip", { key });
+    return req
+      .then(() => {
+        drop();
+        if (adding) return load(true).then(() => toast("넣었다: " + s.text));
+        render();
+        toast("넘겼다: " + s.text);
+      })
+      .catch(er => {
+        sg.querySelectorAll("button").forEach(b => { b.disabled = false; });
+        toast(er.message);
+      });
+  }
   if (e.target.closest("[data-mclear]")) {
     S.msel.clear();
     document.querySelectorAll("[data-msel]").forEach(x => { x.checked = false; });

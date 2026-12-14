@@ -55,6 +55,9 @@ def _event_row(ev, cal, tz):
         "calId": cal.get("id", ""),
         "canEdit": cal.get("accessRole") in ("owner", "writer"),
         "repeat": bool(ev.get("recurringEventId")),
+        # 초대받고 아직 참석 여부를 답하지 않은 일정인지. 회신 대기 제안의 근거가 된다.
+        "needsRsvp": any(a.get("self") and a.get("responseStatus") == "needsAction"
+                         for a in (ev.get("attendees") or [])),
     }
     if "date" in s:
         row.update(allDay=True, start=s["date"], end=e.get("date", s["date"]), time="", endTime="")
