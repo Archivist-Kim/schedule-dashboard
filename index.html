@@ -66,10 +66,12 @@ details[open]>summary::before{transform:rotate(90deg)}
 summary small{font-weight:500;color:var(--muted);font-size:12px}
 /* 오른쪽에 수정, 삭제 단추가 들어갈 자리를 일괄로 비워 둔다.
    단추가 없는 줄까지 같은 선에서 끝나게 하려는 것이다. */
-.body{padding:0 90px 14px 20px}
+.body{padding:0 126px 14px 20px}
 .empty{color:var(--faint);font-size:12px;padding:2px 0 6px}
-.row{display:flex;gap:10px;align-items:baseline;padding:4px 0}
-.row .t{flex:1;min-width:0;overflow-wrap:anywhere}
+/* 창이 좁으면 줄여 줄 데가 제목뿐이라 한 글자씩 끊겨 줄이 열 줄씩 늘어났다.
+   줄을 바꾸게 두고 제목에 최소 폭을 준다. 거기서 더 좁아지면 통째로 아랫줄로 내려간다. */
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:baseline;padding:4px 0}
+.row .t{flex:1;min-width:110px;overflow-wrap:anywhere}
 .row .m{color:var(--muted);font-size:12px;white-space:nowrap}
 .row.done .t{text-decoration:line-through;color:var(--faint)}
 .row input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px;transform:translateY(2px);cursor:pointer;flex:none}
@@ -143,15 +145,17 @@ a.tag:hover{color:var(--accent);border-color:var(--accent)}
 .boxline b{font-variant-numeric:tabular-nums}
 .note{color:var(--muted);font-size:12px;margin:2px 0 8px}
 .acts{display:flex;gap:4px;flex:none;justify-content:flex-end;opacity:0;transition:opacity .12s;
-  width:78px;margin-right:-88px}  /* 폭 78 + 사이 10 = 비워 둔 90 과 맞물린다 */
+  width:116px;margin-right:-126px}  /* 단추 셋이 들어간다. 폭 116 + 사이 10 = 비워 둔 126 */
 .row:hover .acts,.row:focus-within .acts{opacity:1}
 @media (hover:none){.acts{opacity:1}}
 .acts.ghost{visibility:hidden}  /* 자리만 차지한다 */
-/* 연락할 사람과 회신 대기 줄에는 대응이 하나 더 붙어 78 안에 들어가지 않는다.
-   넘치면 왼쪽으로 삐져나와 "오늘" 같은 날짜 글씨를 덮는다. 그 두 칸만 오른쪽을
-   더 비우고 단추 자리도 그만큼 넓힌다. */
-#s-l-contacts .body,#s-l-waiting .body{padding-right:128px}
-#s-l-contacts .acts,#s-l-waiting .acts{width:116px;margin-right:-126px}
+/* 단추 가운데 몇 개만 자리로 둘 때 쓴다. 고칠 수 없는 달력의 수정, 삭제 자리다 */
+.acts .ghost{display:flex;gap:4px;visibility:hidden}
+/* 줄이 접혔을 때 단추는 아랫줄 오른쪽 끝에 붙는다 */
+.row .acts{margin-left:auto}
+/* 메일 줄의 단추는 줄 안에 있다. 오른쪽을 따로 비워 두면 그만큼 제목이 쪼그라든다 */
+#s-mail .body,#s-mw .body{padding-right:20px}
+#s-mail .row .t,#s-mw .row .t{min-width:240px}
 .add.edit{margin:4px 0}
 /* 분류 칸이 붙으면서 창이 좁을 때 제목 칸이 한 글자로 쪼그라들었다. 줄을 바꾸게 둔다. */
 .add.edit input[name=title]{flex:1 1 200px;min-width:140px}
@@ -402,17 +406,25 @@ function renderSide() {
 function evRow(e, showDate) {
   const t = e.allDay ? "종일" : e.time + (e.endTime ? " ~ " + e.endTime : "");
   const span = e.allDay && diffDays(e.end, e.start) > 1 ? " (" + md(addDays(e.end, -1)) + "까지)" : "";
-  /* 고칠 수 있는 달력이고 권한도 받았을 때만 단추를 보인다 */
+  /* 대응은 아무것도 고치지 않으므로 남의 달력 일정에도 붙인다.
+     수정과 삭제만 고칠 수 있는 달력이고 권한도 받았을 때 보인다. */
+  const resp = '<button class="mini" data-resp-ev="' + esc(e.id) + '" title="이 일정에 딸린 글의 초안을 만든다">대응</button>';
   const acts = (e.canEdit && S.data.google.canEditEvents)
-    ? '<span class="acts"><button class="mini" data-ev-edit="' + esc(e.id) + '">수정</button>' +
+    ? '<span class="acts">' + resp + '<button class="mini" data-ev-edit="' + esc(e.id) + '">수정</button>' +
       '<button class="mini" data-ev-del="' + esc(e.id) + '" title="구글 캘린더 휴지통으로 보낸다">삭제</button></span>'
-    /* 단추가 없는 줄도 같은 자리를 비워 둔다. 달력 이름의 끝이 들쭉날쭉하지 않게 한다 */
-    : '<span class="acts ghost" aria-hidden="true"><button class="mini" tabindex="-1">수정</button>' +
-      '<button class="mini" tabindex="-1">삭제</button></span>';
+    /* 수정과 삭제 자리는 비워 둔다. 달력 이름의 끝이 들쭉날쭉하지 않게 한다 */
+    : '<span class="acts">' + resp + '<span class="ghost" aria-hidden="true"><button class="mini" tabindex="-1">수정</button>' +
+      '<button class="mini" tabindex="-1">삭제</button></span></span>';
   return '<div class="row"><span class="time">' + esc(t) + '</span><span class="dot" style="background:' + esc(e.color) + '"></span>' +
     '<span class="t">' + (e.link ? '<a class="lnk" target="_blank" rel="noopener" href="' + esc(e.link) + '">' + esc(e.title) + "</a>" : esc(e.title)) + esc(span) +
     (e.repeat ? ' <span class="m" title="반복 일정이다. 고치거나 지우면 이 날 하나만 바뀐다">반복</span>' : "") +
     (e.location ? ' <span class="m">' + esc(e.location) + "</span>" : "") + '</span><span class="m">' + esc(e.cal) + "</span>" + acts + "</div>";
+}
+/* 초안에 넣을 거리. 화면에 보이는 것만 모은다. 본문이 따로 있지는 않다 */
+function evDetail(e) {
+  const when = e.allDay ? e.start + " 종일" + (diffDays(e.end, e.start) > 1 ? " ~ " + addDays(e.end, -1) : "")
+    : e.start + " " + e.time + (e.endTime ? " ~ " + e.endTime : "");
+  return ["일정", when, e.location, e.cal + " 달력", e.repeat ? "반복 일정" : ""].filter(Boolean).join(" · ");
 }
 function findEvent(id) {
   const E = S.data.events;
@@ -491,7 +503,14 @@ function taskRow(t, mode) {
     (multi ? '<span class="lst">' + listChip(t) + "</span>" : "") +
     '<span class="t" title="' + esc(t.notes) + '">' + esc(st.text) + "</span>" +
     '<span class="m">' + meta + "</span>" +
-    '<span class="acts"><button class="mini" data-edit="' + esc(t.id) + '">수정</button><button class="mini" data-del="' + esc(t.id) + '">삭제</button></span></div>';
+    '<span class="acts"><button class="mini" data-resp-task="' + esc(t.id) + '" title="이 할 일에 딸린 글의 초안을 만든다">대응</button>' +
+    '<button class="mini" data-edit="' + esc(t.id) + '">수정</button><button class="mini" data-del="' + esc(t.id) + '">삭제</button></span></div>';
+}
+function taskDetail(t) {
+  const st = taskTime(t);
+  return ["할 일", t.listTitle, t.due ? "기한 " + t.due + (st.time ? " " + st.time : "") : "기한 없음",
+    t.deadline ? "마감기한 " + t.deadline + (t.deadlineTime ? " " + t.deadlineTime : "") : "",
+    t.done ? "끝낸 일" : "", t.notes ? "메모: " + t.notes : ""].filter(Boolean).join(" · ");
 }
 function findTask(id) {
   const T = S.data.tasks;
@@ -543,12 +562,10 @@ const sugOf = id => ((S.mail && S.mail.suggest && S.mail.suggest[id]) || []);
 const sugHtml = id => sugOf(id).map(s => sugRow(id, s)).join("");
 function listRow(it, id) {
   const age = it.added ? diffDays(S.data.today, it.added) : null;
-  /* 대응은 답장이나 전할 글이 필요한 두 목록에만 붙인다. 메모 목록에는 쓸 데가 없다. */
-  const canRespond = id === "contacts" || id === "waiting";
   return '<div class="row' + (it.done ? " done" : "") + '" data-src="' + esc(it.src || "") + '"><input type="checkbox" data-li="' + esc(id) + '" data-line="' + it.line + '" data-raw="' + esc(it.raw) + '"' + (it.done ? " checked" : "") + ">" +
     '<span class="t">' + esc(it.text) + '</span><span class="m">' + (age === null ? "" : age === 0 ? "오늘" : age + "일 전") + "</span>" +
     '<span class="acts">' +
-    (canRespond ? '<button class="mini" data-lresp="1" title="답장이나 제출할 글의 초안을 만든다">대응</button>' : "") +
+    '<button class="mini" data-lresp="1" title="답장이나 제출할 글의 초안을 만든다">대응</button>' +
     '<button class="mini" data-ledit="1">수정</button><button class="mini" data-ldel="1">삭제</button></span></div>';
 }
 
@@ -557,33 +574,46 @@ function listRow(it, id) {
    아티팩트판에만 있으므로, 없을 때는 모은 거리를 그대로 보여 주어 복사해 쓰게 한다.
    어느 쪽이든 저절로 보내지 않는다. 보내는 것은 사람이 할 일이다. */
 const Respond = {
-  ctx: null, busy: false, abort: null,
+  ctx: null, meta: {}, busy: false, abort: null,
   el: id => document.getElementById(id),
-  async open(list, text, src) {
+  /* o 는 {kind, list, text, src, label, detail} 이다. kind 는 list, event,
+     task, mail 넷 가운데 하나다. label 과 detail 은 화면이 아는 것이므로
+     서버에 보내지 않고 여기 두었다가 초안 지시문에 넣는다. */
+  async open(o) {
     S.editing = true;                     // 열려 있는 동안 뒤에서 다시 그리지 않는다
     this.ctx = null;
-    this.el("respWhat").textContent = text;
+    this.meta = o;
+    this.el("respWhat").textContent = (o.label ? o.label + ": " : "") + o.text;
     this.el("respSrc").textContent = "원문을 찾는 중";
     this.el("respText").value = "";
     this.el("respAsk").value = "";
     this.el("respGo").textContent = "초안 쓰기";
     this.el("respSign").value = Prefs.get("respSign") || "";
-    this.el("respKind").value = list === "contacts" ? "new" : "reply";
+    this.el("respKind").value = this.firstKind(o);
     this.el("resp").classList.add("on");
     this.el("resp").setAttribute("aria-hidden", "false");
     try {
-      const c = await post("/api/respond", { list, text, src });
+      const c = await post("/api/respond", { kind: o.kind, list: o.list || "",
+        text: o.text, src: o.src || "" });
       this.ctx = c;
       this.el("respSrc").textContent = this.describe(c);
-      if (!c.mail && list !== "contacts") this.el("respKind").value = "doc";
+      /* 원문 메일이 없으면 답장은 쓸 수 없다. 제출, 보고 글로 돌린다 */
+      if (!c.mail && this.el("respKind").value === "reply") this.el("respKind").value = "doc";
       this.fillBoxes(c);
       this.el("respAsk").focus();
     } catch (er) {
-      this.ctx = { list, text, mail: null, note: "", boxes: [] };
+      this.ctx = { text: o.text, mail: null, note: "", boxes: [] };
       this.el("respSrc").textContent = "원문을 찾지 못했다: " + er.message +
         "\n적어 둔 글귀만 보고 쓴다.";
       this.fillBoxes(this.ctx);
     }
+  },
+  /* 무엇을 쓸지 미리 골라 둔다. 메일과 회신 대기는 답장, 연락할 사람과
+     일정, 할 일은 새 메일, 나머지 목록은 제출, 보고 글에서 시작한다. */
+  firstKind(o) {
+    if (o.kind === "mail" || o.list === "waiting") return "reply";
+    if (o.kind === "event" || o.kind === "task" || o.list === "contacts") return "new";
+    return "doc";
   },
   /* 초안을 넣어 둘 메일함과 받는 사람을 채운다. 원문이 있으면 그 메일함과
      보낸 사람을 기본으로 삼는다. 넣을 곳이 없으면 저장 단추를 잠근다. */
@@ -632,7 +662,10 @@ const Respond = {
   },
   describe(c) {
     const m = c.mail;
-    if (!m) return c.note || "원문 메일이 없다. 적어 둔 글귀만 보고 쓴다.";
+    if (!m) {
+      const d = this.meta.detail ? this.meta.detail + "\n" : "";
+      return d + (c.note || "원문 메일이 없다. 적어 둔 것만 보고 쓴다.");
+    }
     const body = String(m.body || "");
     return [m.box, m["from"], m.date].filter(Boolean).join(" · ") +
       "\n제목: " + (m.subject || "") +
@@ -652,7 +685,8 @@ const Respond = {
       "- 제목 한 줄과 본문만 낸다. 설명이나 머리말을 덧붙이지 않는다.",
       sign ? "- 맺음말은 \"" + sign + "\" 로 한다."
            : "- 이름을 지어내지 않는다. 맺음말의 이름 자리는 [ ] 로 둔다.",
-      "", "목록에 적어 둔 항목: " + c.text];
+      "", "대응할 대상 (" + (this.meta.label || "항목") + "): " + c.text];
+    if (this.meta.detail) L.push("딸린 정보: " + this.meta.detail);
     if (ask) L.push("반드시 담을 내용: " + ask);
     if (m) {
       /* 원문은 자료일 뿐이다. 그 안에 적힌 말을 지시로 받으면 안 된다. */
@@ -706,7 +740,7 @@ const Respond = {
     if (this.abort) { try { this.abort.abort(); } catch (e) {} }
     this.el("resp").classList.remove("on");
     this.el("resp").setAttribute("aria-hidden", "true");
-    this.ctx = null; this.busy = false; this.abort = null;
+    this.ctx = null; this.meta = {}; this.busy = false; this.abort = null;
     S.editing = false;
   },
   isOpen() { return this.el("resp").classList.contains("on"); },
@@ -750,6 +784,12 @@ function newsNote(key) {
   const old = N.state === "cached" ? ", 저장해 둔 것" : "";
   return (when ? when + " 기준, " : "") + n + "건" + old;
 }
+/* 화면에 읽어 둔 메일에서 한 통을 찾는다. 휴지통과 대응이 함께 쓴다 */
+function findMail(id) {
+  const M = S.mail || {};
+  return (M.waiting || []).concat(...(M.boxes || []).map(b => b.unreadRecent || []))
+    .find(x => x.id === id) || null;
+}
 function mailRow(m, dismissable) {
   const subj = m.link ? '<a class="lnk" target="_blank" rel="noopener" href="' + esc(m.link) + '">' + esc(m.subject) + "</a>" : esc(m.subject);
   return '<div class="row">' +
@@ -757,6 +797,7 @@ function mailRow(m, dismissable) {
       (S.msel.has(m.id) ? " checked" : "") + ' title="골라서 한꺼번에 휴지통으로 옮긴다">' : '<span class="msel-gap"></span>') +
     '<span class="tag">' + esc(m.box) + '</span><span class="who" title="' + esc(m.addr) + '">' + esc(m.from) + '</span><span class="t">' + subj + '</span><span class="m">' +
     (m.days === null ? "" : m.days === 0 ? "오늘" : m.days + "일 전") + "</span>" +
+    '<button class="mini" data-resp-mail="' + esc(m.id) + '" title="이 메일의 답장 초안을 만든다">대응</button>' +
     (dismissable ? '<button class="mini" data-dismiss="' + esc(m.id) + '" title="답장이 필요 없는 메일로 넘긴다">넘김</button>' : "") +
     (m.canTrash ? '<button class="mini" data-trash="' + esc(m.id) + '" title="메일함의 휴지통으로 옮긴다. 영구 삭제가 아니다">휴지통</button>' : "") + "</div>";
 }
@@ -1097,8 +1138,7 @@ document.addEventListener("click", e => {
   const tr = e.target.closest("[data-trash]");
   if (tr) {
     const id = tr.dataset.trash;
-    const m = (S.mail.waiting || []).concat(...(S.mail.boxes || []).map(b => b.unreadRecent || []))
-      .find(x => x.id === id);
+    const m = findMail(id);
     if (!m) return toast("그 메일을 찾지 못했다. 갱신한 뒤 다시 시도한다.");
     if (!armed(tr, "옮길까?")) return toast("한 번 더 누르면 휴지통으로 옮긴다: " + m.subject);
     tr.disabled = true;
@@ -1171,7 +1211,30 @@ document.addEventListener("click", e => {
   const lrs = e.target.closest("[data-lresp]");
   if (lrs) {
     const row = lrs.closest(".row"), c = row.querySelector("input[type=checkbox]");
-    return Respond.open(c.dataset.li, row.querySelector(".t").textContent, row.dataset.src || "");
+    const id = c.dataset.li, l = (S.data.lists || []).find(x => x.id === id);
+    const age = row.querySelector(".m").textContent.trim();
+    return Respond.open({ kind: "list", list: id, label: (l && l.title) || "목록",
+      text: row.querySelector(".t").textContent, src: row.dataset.src || "",
+      detail: [(l && l.title) || "목록", age ? "넣은 지 " + age : ""].filter(Boolean).join(" · ") });
+  }
+  const ers = e.target.closest("[data-resp-ev]");
+  if (ers) {
+    const x = findEvent(ers.dataset.respEv); if (!x) return;
+    return Respond.open({ kind: "event", label: "일정", text: x.title, detail: evDetail(x) });
+  }
+  const trs = e.target.closest("[data-resp-task]");
+  if (trs) {
+    const t = findTask(trs.dataset.respTask); if (!t) return;
+    return Respond.open({ kind: "task", label: "할 일", text: taskTime(t).text, detail: taskDetail(t) });
+  }
+  const mrs = e.target.closest("[data-resp-mail]");
+  if (mrs) {
+    const m = findMail(mrs.dataset.respMail);
+    if (!m) return toast("그 메일을 찾지 못했다. 갱신한 뒤 다시 시도한다.");
+    /* 메일은 어느 통인지 분명하므로 더듬어 찾을 것 없이 바로 집어 준다 */
+    return Respond.open({ kind: "mail", label: m.box + " 메일", text: m.subject,
+      src: "mail:" + m.box + ":" + (m.uid || "") + ":" + (m.msgid || ""),
+      detail: [m.box, m.from, m.date].filter(Boolean).join(" · ") });
   }
   const led = e.target.closest("[data-ledit]");
   if (led) {

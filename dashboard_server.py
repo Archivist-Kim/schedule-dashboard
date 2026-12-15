@@ -221,7 +221,7 @@ def _recent_mail_rows():
     return rows
 
 
-def _find_mail(text, list_id):
+def _find_mail(text):
     """출처가 적혀 있지 않은 항목의 원문 메일을 글귀로 더듬어 찾는다.
 
     제목이 글귀 안에 들어 있으면 그 메일로 본다. 연락할 사람 목록은 이름만
@@ -243,12 +243,19 @@ def _find_mail(text, list_id):
     return best
 
 
-def respond_context(list_id, text, src):
-    """대응 초안에 넣을 거리를 모은다. 글을 쓰는 것은 화면 쪽 일이다."""
+def respond_context(kind, text, src, list_id=""):
+    """대응 초안에 넣을 거리를 모은다. 글을 쓰는 것은 화면 쪽 일이다.
+
+    kind 는 어느 칸의 줄인지다. list, event, task, mail 넷 가운데 하나다.
+    메일 줄은 어느 통인지 분명하므로 화면이 src 로 집어 준다. 나머지는
+    적어 둔 글귀로 원문 메일을 더듬어 찾아 본다. 일정과 할 일에는 원문이
+    없는 것이 보통이고, 그때는 화면이 아는 것만 가지고 초안을 쓴다.
+    """
     text = str(text).strip()
     if not text:
         raise ValueError("어떤 항목인지 알 수 없다.")
-    out = {"list": list_id, "title": (LISTS.get(list_id) or {}).get("title", ""),
+    out = {"kind": kind, "list": list_id,
+           "title": (LISTS.get(list_id) or {}).get("title", ""),
            "text": text, "today": date.today().isoformat(), "mail": None, "note": "",
            # 초안을 넣어 둘 수 있는 메일함. 화면이 고를 거리를 준다.
            "boxes": mail.draftable_boxes(VAULT, G)}
@@ -257,8 +264,8 @@ def respond_context(list_id, text, src):
         bits = str(src).split(":", 3)
         if len(bits) == 4:
             box, uid, msgid = bits[1], bits[2], bits[3]
-    if not box:
-        hit = _find_mail(text, list_id)
+    if not box and kind != "mail":
+        hit = _find_mail(text)
         if hit:
             box = str(hit.get("box", ""))
             uid, msgid = str(hit.get("uid", "")), str(hit.get("msgid", ""))
@@ -559,8 +566,8 @@ class H(BaseHTTPRequestHandler):
                 # 대응 초안에 넣을 거리를 모은다. 글은 여기서 쓰지 않는다.
                 # 모델을 부르는 것은 화면 쪽이고, 서버는 근거만 갖춰 준다.
                 return self._send(200, respond_context(
-                    str(body.get("list", "")), str(body.get("text", "")),
-                    str(body.get("src", ""))))
+                    str(body.get("kind", "list")), str(body.get("text", "")),
+                    str(body.get("src", "")), str(body.get("list", ""))))
             elif path == "/api/draft/save":
                 # 초안을 임시 보관함에 넣는다. 보내지 않는다.
                 r = mail.save_draft(VAULT, G, str(body.get("box", "")),
