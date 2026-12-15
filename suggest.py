@@ -142,7 +142,15 @@ def _seen(have, text):
     return any(flat in h or h in flat for h in have if h)
 
 
-def _put(out, seen, have, key, text, why):
+def mail_src(m):
+    """메일 한 통을 나중에 도로 찾을 수 있는 표로 만든다. 모양은 mail:메일함:UID:메시지아이디."""
+    box = str(m.get("box", ""))
+    if not box:
+        return ""
+    return "mail:%s:%s:%s" % (box, str(m.get("uid", "")), str(m.get("msgid", "")))
+
+
+def _put(out, seen, have, key, text, why, src=""):
     """제안 한 줄을 담는다. 같은 근거나 같은 글귀는 한 번만 담는다.
 
     같은 사람이 메일을 두 통 보냈으면 이름이 두 번 떠서는 안 된다.
@@ -153,7 +161,7 @@ def _put(out, seen, have, key, text, why):
         return
     seen.add(key)
     seen.add(flat)
-    out.append({"key": key, "text": text, "why": why})
+    out.append({"key": key, "text": text, "why": why, "src": src})
 
 
 def contacts(waiting, tasks, have):
@@ -167,7 +175,7 @@ def contacts(waiting, tasks, have):
         why = "%s 메일에 %s 답장이 없다: %s" % (
             m.get("box", ""), ("%d일째" % days) if isinstance(days, int) else "아직",
             m.get("subject", ""))
-        _put(out, keys, have, "mail:" + str(m.get("id", "")), n, why[:160])
+        _put(out, keys, have, "mail:" + str(m.get("id", "")), n, why[:160], mail_src(m))
     for t in tasks:
         if t.get("done"):
             continue
@@ -190,7 +198,8 @@ def replies(waiting, tasks, events, have):
         _put(out, keys, have, "mail:" + str(m.get("id", "")),
              "%s 메일 회신: %s" % (who, m.get("subject", "")),
              "%s, %s 답장이 없다" % (m.get("box", ""),
-                                 ("%d일째" % days) if isinstance(days, int) else "아직"))
+                                 ("%d일째" % days) if isinstance(days, int) else "아직"),
+             mail_src(m))
     for t in tasks:
         if t.get("done"):
             continue

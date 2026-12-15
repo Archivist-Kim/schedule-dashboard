@@ -5,8 +5,10 @@
 - A대학 메일함은 항상 readonly 로 연다. 읽음 표시를 바꾸지 않는다.
 - A대학 접속은 tools/univmail_mcp_server.py 의 연결 함수를 그대로 쓴다
   (자격 증명은 윈도우 자격 증명 관리자, 인증 실패 시 잠금 방지 대기 포함).
-- 본문은 읽지 않는다. 머리글만 본다.
+- 머리글만 본다. 본문은 사용자가 "대응"을 눌러 초안을 쓸 때만 한 통씩 읽는다.
+  그때도 readonly 와 BODY.PEEK 으로 가져오므로 읽음 표시는 그대로다.
 """
+import base64
 import email
 import imaplib
 import importlib.util
@@ -20,6 +22,7 @@ from datetime import date, datetime, timedelta
 from email import policy
 from email.header import decode_header, make_header
 from email.utils import getaddresses, parseaddr, parsedate_to_datetime
+from html import unescape
 
 from google_api import GoogleError
 
@@ -389,8 +392,8 @@ def collect_gmail(g, min_days, max_days):
 TRASHABLE = ("A대학", "다음")
 
 
-def _imap_trash_one(P, M, msgid, uid):
-    """한 통을 휴지통으로 옮긴다. 지울 대상이 하나로 특정될 때만 손댄다."""
+def _find_uid(M, msgid, uid):
+    """메일 한 통의 UID 를 찾는다. 하나로 특정될 때만 돌려준다."""
     hits = []
     if msgid and not msgid.isascii():
         msgid = ""            # 메시지 번호는 원래 아스키다. 아니면 믿지 않는다
@@ -407,7 +410,12 @@ def _imap_trash_one(P, M, msgid, uid):
             hits = [int(uid)]
     if len(hits) != 1:
         raise ValueError("그 메일을 찾지 못했다. 화면을 갱신한 뒤 다시 시도한다.")
-    u = str(hits[0])
+    return str(hits[0])
+
+
+def _imap_trash_one(P, M, msgid, uid):
+    """한 통을 휴지통으로 옮긴다. 지울 대상이 하나로 특정될 때만 손댄다."""
+    u = _find_uid(M, msgid, uid)
     trash = P._quote(P.find_special(M, "trash"))
     typ, _ = M.uid("MOVE", u, trash)          # 서버가 MOVE 를 알면 한 번에 끝난다
     if typ == "OK":
@@ -447,8 +455,8 @@ def trash_mail(vault, g, box, msgid, uid):
             pass
 
 
-def _imap_box_connect(vault, box):
-    """A대학 또는 다음 메일함에 쓰기로 접속한다."""
+def _imap_box_connect(vault, box, readonly=False):
+    """A대학 또는 다음 메일함에 접속한다. readonly 면 읽음 표시를 바꾸지 않는다."""
     P = _univ(vault)
     if box == "다음":
         creds = daum_credentials(vault)
@@ -457,7 +465,7 @@ def _imap_box_connect(vault, box):
         M = daum_connect(*creds)
     else:
         M, _cfg = P.connect_imap()
-    M.select("INBOX", readonly=False)   # 본문은 읽지 않으니 읽음 표시는 그대로다
+    M.select("INBOX", readonly=readonly)
     return P, M
 
 
@@ -519,6 +527,95 @@ def trash_many(vault, g, items):
 
     return [{"id": it["id"], "ok": out.get(it["id"], "") == "",
              "error": out.get(it["id"], "")} for it in items]
+
+
+# ───────────── 본문 읽기(대응 초안용) ─────────────
+# 머리글만 보는 것이 이 모듈의 원칙이다. 여기만 예외인데, 사용자가 "대응"을 눌러
+# 그 한 통의 답장을 쓰려 할 때만 부른다. 읽음 표시는 건드리지 않는다.
+
+_DROP = re.compile(r"(?is)<(script|style|head)[^>]*>.*?</\1>")
+_BREAK = re.compile(r"(?i)<br\s*/?>|</(p|div|tr|li|h\d)>")
+_TAGS = re.compile(r"(?s)<[^>]+>")
+
+
+def _strip_html(s):
+    """HTML 에서 글만 남긴다. 줄을 끊는 태그는 줄바꿈으로 바꾼다."""
+    s = _DROP.sub(" ", s or "")
+    s = _BREAK.sub("\n", s)
+    return unescape(_TAGS.sub(" ", s))
+
+
+def _tidy(s, limit):
+    """공백을 정리하고 길면 자른다. 긴 메일을 통째로 모델에 보낼 까닭이 없다."""
+    s = (s or "").replace("\r\n", "\n").replace("\r", "\n")
+    s = re.sub(r"[ \t\u00a0]+", " ", s)
+    s = re.sub(r"\n{3,}", "\n\n", s).strip()
+    return s[:limit] + ("\n…(뒷부분 줄임)" if len(s) > limit else "")
+
+
+def _body_text(msg, limit):
+    """평문을 먼저 찾고, 없으면 HTML 쪽에서 글만 추린다. 첨부는 건너뛴다."""
+    plain = rich = ""
+    for part in msg.walk():
+        if part.get_content_maintype() == "multipart" or part.get_filename():
+            continue
+        ctype = part.get_content_type()
+        if ctype not in ("text/plain", "text/html"):
+            continue
+        try:
+            body = part.get_content()
+        except Exception:  # noqa: BLE001  인코딩이 깨진 메일도 버리지 않는다
+            raw = part.get_payload(decode=True) or b""
+            body = raw.decode(part.get_content_charset() or "utf-8", "replace")
+        if ctype == "text/plain" and not plain:
+            plain = body
+        elif ctype == "text/html" and not rich:
+            rich = body
+    return _tidy(plain or _strip_html(rich), limit)
+
+
+def _stamp(raw):
+    """메일 머리글의 날짜를 사람이 읽는 꼴로. 못 읽으면 빈칸이다."""
+    d = _when(raw)
+    return d.strftime("%Y-%m-%d %H:%M") if d else ""
+
+
+def read_body(vault, g, box, msgid, uid, limit=6000):
+    """메일 한 통의 보낸 사람, 제목, 날짜, 본문을 읽는다.
+
+    지메일은 raw 로 받아 같은 파서에 넣는다. IMAP 은 readonly 로 열고
+    BODY.PEEK 으로 가져오므로 둘 다 읽음 표시가 바뀌지 않는다.
+    """
+    if box == "Gmail":
+        if not gmail_can_read(g):
+            raise RuntimeError("지메일을 읽을 권한이 없다.")
+        mid = str(uid or "").strip()
+        if not mid:
+            raise ValueError("그 메일을 찾지 못했다.")
+        m = g.api("GET", GMAIL + "/messages/" + mid + "?format=raw")
+        blob = base64.urlsafe_b64decode(str(m.get("raw", "")) + "===")
+        msg = email.message_from_bytes(blob, policy=policy.default)
+    elif box in TRASHABLE:
+        _P, M = _imap_box_connect(vault, box, readonly=True)
+        try:
+            u = _find_uid(M, str(msgid or ""), str(uid or ""))
+            typ, data = M.uid("FETCH", u, "(BODY.PEEK[])")
+            if typ != "OK" or not data or not data[0]:
+                raise RuntimeError("본문을 가져오지 못했다.")
+            msg = email.message_from_bytes(data[0][1], policy=policy.default)
+        finally:
+            try:
+                M.logout()
+            except Exception:  # noqa: BLE001
+                pass
+    else:
+        raise ValueError(str(box) + " 메일함은 앱에서 본문을 읽지 않는다.")
+
+    name, addr = parseaddr(msg.get("From", ""))
+    return {"box": box, "from": _dec(name) or addr, "addr": addr,
+            "to": _dec(msg.get("To", "")), "cc": _dec(msg.get("Cc", "")),
+            "subject": _dec(msg.get("Subject", "")), "date": _stamp(msg.get("Date", "")),
+            "body": _body_text(msg, limit)}
 
 
 def _dismiss_path(here):

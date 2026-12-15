@@ -218,6 +218,9 @@ def collect_tasks(g, day):
 # ───────────── 볼트 목록 노트(연락할 사람, 메모 등) ─────────────
 _ITEM = re.compile(r"^(\s*)- \[( |x|X)\] (.*)$")
 _STAMP = re.compile(r"\s*%%(\d{4}-\d{2}-\d{2})%%\s*$")
+# 어디서 온 항목인지 적어 두는 자리다. 옵시디언에서는 %% %% 안이라 보이지 않는다.
+# 대응 초안을 쓸 때 원래 메일을 도로 찾는 데 쓴다. 모양은 mail:메일함:UID:메시지아이디.
+_SRC = re.compile(r"\s*%%src:([^%]*)%%")
 
 
 def list_read(vault, spec):
@@ -229,8 +232,11 @@ def list_read(vault, spec):
             continue
         raw = m.group(3)
         sm = _STAMP.search(raw)
-        items.append({"line": i, "raw": raw, "text": _STAMP.sub("", raw).strip(),
-                      "added": sm.group(1) if sm else "", "done": m.group(2) != " "})
+        cm = _SRC.search(raw)
+        items.append({"line": i, "raw": raw,
+                      "text": _SRC.sub("", _STAMP.sub("", raw)).strip(),
+                      "added": sm.group(1) if sm else "", "done": m.group(2) != " ",
+                      "src": cm.group(1) if cm else ""})
     return {"id": spec["id"], "title": spec["title"], "file": spec["file"],
             "exists": os.path.isfile(path), "items": items}
 
@@ -259,13 +265,16 @@ def _newline_of(path):
         return "\n"
 
 
-def list_add(vault, spec, text):
+def list_add(vault, spec, text, src=""):
+    """항목 한 줄을 넣는다. src 를 주면 출처를 숨은 주석으로 함께 적는다."""
     text = " ".join(text.split())
     if not text:
         raise ValueError("내용이 비어 있다.")
     path = os.path.join(vault, spec["file"])
     today = date.today().isoformat()
-    line = f"- [ ] {text} %%{today}%%"
+    # 주석 구분자와 겹치는 % 는 뺀다. 남겨 두면 주석이 엉뚱한 데서 끊긴다.
+    src = " ".join(str(src or "").replace("%", "").split())
+    line = f"- [ ] {text}{(' %%src:' + src + '%%') if src else ''} %%{today}%%"
     if not os.path.isfile(path):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         title = os.path.splitext(os.path.basename(path))[0]
@@ -329,8 +338,11 @@ def list_update(vault, spec, line_no, raw, text):
         raise ValueError("내용이 비어 있다.")
 
     def make(m):
+        # 출처와 넣은 날짜는 글과 함께 지워지면 안 된다. 떼어 두었다가 도로 붙인다.
         sm = _STAMP.search(m.group(3))
-        return f"{m.group(1)}- [{m.group(2)}] {text}{sm.group(0) if sm else ''}"
+        cm = _SRC.search(m.group(3))
+        return (f"{m.group(1)}- [{m.group(2)}] {text}"
+                f"{cm.group(0) if cm else ''}{sm.group(0) if sm else ''}")
 
     _edit_line(vault, spec, line_no, raw, make)
 

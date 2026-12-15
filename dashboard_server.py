@@ -209,6 +209,66 @@ def event_payload(body):
     return patch
 
 
+def _recent_mail_rows():
+    """지금 읽어 둔 메일을 한 줄씩 펼친다. 답장 밀린 것과 안 읽은 최근 것."""
+    with _mail_lock:
+        d = _mail["data"]
+    if not d:
+        return []
+    rows = list(d.get("waiting", []))
+    for b in d.get("boxes", []):
+        rows += list(b.get("unreadRecent", []))
+    return rows
+
+
+def _find_mail(text, list_id):
+    """출처가 적혀 있지 않은 항목의 원문 메일을 글귀로 더듬어 찾는다.
+
+    제목이 글귀 안에 들어 있으면 그 메일로 본다. 연락할 사람 목록은 이름만
+    적혀 있으므로 보낸 사람 이름도 본다. 못 찾으면 그냥 없는 것으로 둔다.
+    """
+    flat = "".join(str(text).split())
+    if not flat:
+        return None
+    best = None
+    for r in _recent_mail_rows():
+        subj = "".join(str(r.get("subject", "")).split())
+        who = "".join(str(r.get("from", "")).split())
+        by_subject = len(subj) > 6 and subj[:40] in flat
+        by_sender = len(who) > 1 and who in flat
+        if by_subject and by_sender:
+            return r                      # 둘 다 맞으면 더 볼 것 없다
+        if best is None and (by_subject or by_sender):
+            best = r                      # 한쪽만 맞는 것은 더 나은 것이 없을 때만 쓴다
+    return best
+
+
+def respond_context(list_id, text, src):
+    """대응 초안에 넣을 거리를 모은다. 글을 쓰는 것은 화면 쪽 일이다."""
+    text = str(text).strip()
+    if not text:
+        raise ValueError("어떤 항목인지 알 수 없다.")
+    out = {"list": list_id, "title": (LISTS.get(list_id) or {}).get("title", ""),
+           "text": text, "today": date.today().isoformat(), "mail": None, "note": ""}
+    box = uid = msgid = ""
+    if str(src).startswith("mail:"):
+        bits = str(src).split(":", 3)
+        if len(bits) == 4:
+            box, uid, msgid = bits[1], bits[2], bits[3]
+    if not box:
+        hit = _find_mail(text, list_id)
+        if hit:
+            box = str(hit.get("box", ""))
+            uid, msgid = str(hit.get("uid", "")), str(hit.get("msgid", ""))
+            out["note"] = "출처가 적혀 있지 않아 제목으로 찾은 메일이다."
+    if box:
+        try:
+            out["mail"] = mail.read_body(VAULT, G, box, msgid, uid)
+        except Exception as e:  # noqa: BLE001  원문이 없어도 초안은 쓸 수 있다
+            out["note"] = "원문을 읽지 못했다: " + str(e)[:160]
+    return out
+
+
 def drop_cache():
     with _cache_lock:
         _cache.clear()
@@ -475,7 +535,8 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "due": due.isoformat() if due else "",
                                         "title": title, "deadline": dl})
             elif path == "/api/list/add":
-                collect.list_add(VAULT, LISTS[body["list"]], str(body.get("text", "")))
+                collect.list_add(VAULT, LISTS[body["list"]], str(body.get("text", "")),
+                                 str(body.get("src", "")))
             elif path == "/api/list/toggle":
                 collect.list_toggle(VAULT, LISTS[body["list"]], int(body["line"]),
                                     str(body["raw"]), bool(body["done"]))
@@ -492,6 +553,12 @@ class H(BaseHTTPRequestHandler):
                     raise ValueError("볼트 안의 파일이 아니다.")
                 os.startfile(full)  # noqa: S606
                 return self._send(200, {"ok": True})
+            elif path == "/api/respond":
+                # 대응 초안에 넣을 거리를 모은다. 글은 여기서 쓰지 않는다.
+                # 모델을 부르는 것은 화면 쪽이고, 서버는 근거만 갖춰 준다.
+                return self._send(200, respond_context(
+                    str(body.get("list", "")), str(body.get("text", "")),
+                    str(body.get("src", ""))))
             elif path == "/api/suggest/skip":
                 # 제안 하나를 넘긴다. 목록에는 넣지 않고 다시 올리지만 않는다.
                 suggest.skip(HERE, str(body.get("key", "")))
