@@ -21,7 +21,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from email import policy
 from email.header import decode_header, make_header
-from email.utils import getaddresses, parseaddr, parsedate_to_datetime
+from email.message import EmailMessage
+from email.utils import formatdate, getaddresses, make_msgid, parseaddr, parsedate_to_datetime
 from html import unescape
 
 from google_api import GoogleError
@@ -38,6 +39,11 @@ def gmail_can_read(g):
 
 
 def gmail_can_trash(g):
+    return GMAIL_MODIFY in g.scopes()
+
+
+def gmail_can_draft(g):
+    """초안 저장도 휴지통과 같은 권한으로 된다. 따로 더 받을 것이 없다."""
     return GMAIL_MODIFY in g.scopes()
 _FIELDS = ("(BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES "
            "LIST-UNSUBSCRIBE PRECEDENCE AUTO-SUBMITTED)] FLAGS)")
@@ -615,7 +621,123 @@ def read_body(vault, g, box, msgid, uid, limit=6000):
     return {"box": box, "from": _dec(name) or addr, "addr": addr,
             "to": _dec(msg.get("To", "")), "cc": _dec(msg.get("Cc", "")),
             "subject": _dec(msg.get("Subject", "")), "date": _stamp(msg.get("Date", "")),
+            # 답장을 원래 글타래에 물리려면 이 둘이 있어야 한다
+            "messageId": str(msg.get("Message-ID", "") or "").strip(),
+            "references": str(msg.get("References", "") or "").strip(),
             "body": _body_text(msg, limit)}
+
+
+# ───────────── 초안 저장 ─────────────
+# 보내지 않는다. 임시 보관함에 넣어 둘 뿐이다. 보내는 것은 사람이 웹메일에서 한다.
+
+def _build_msg(frm, to, cc, subject, body, in_reply_to="", references=""):
+    """평문 메일 한 통을 짓는다. 한글이 들어가므로 utf-8 로 못 박는다."""
+    msg = EmailMessage()
+    if frm:
+        msg["From"] = frm
+    msg["To"] = to
+    if cc:
+        msg["Cc"] = cc
+    msg["Subject"] = subject
+    msg["Date"] = formatdate(localtime=True)
+    domain = frm.split("@")[-1] if "@" in str(frm) else "localhost"
+    msg["Message-ID"] = make_msgid(domain=domain)
+    if in_reply_to:
+        # 이 둘이 있어야 받는 쪽에서 원래 글타래에 붙는다
+        msg["In-Reply-To"] = in_reply_to
+        msg["References"] = (references + " " + in_reply_to).strip() if references else in_reply_to
+    msg.set_content(body, subtype="plain", charset="utf-8")
+    return msg
+
+
+def my_address(vault, g, box):
+    """그 메일함에서 쓰는 내 주소. 모르면 빈칸이다."""
+    try:
+        if box == "Gmail":
+            return str(g.api("GET", GMAIL + "/profile").get("emailAddress", ""))
+        if box == "다음":
+            u = (daum_credentials(vault) or ("",))[0] or ""
+            return u if "@" in u else (u + "@daum.net" if u else "")
+        M, cfg = _univ(vault).connect_imap()
+        try:
+            return str(cfg.get("address") or "")
+        finally:
+            try:
+                M.logout()
+            except Exception:  # noqa: BLE001
+                pass
+    except Exception:  # noqa: BLE001  주소를 몰라도 초안은 저장된다
+        return ""
+
+
+def draftable_boxes(vault, g):
+    """지금 초안을 저장할 수 있는 메일함."""
+    out = []
+    if gmail_can_draft(g):
+        out.append("Gmail")
+    out.append("A대학")
+    if daum_credentials(vault) and daum_credentials(vault)[0]:
+        out.append("다음")
+    return out
+
+
+def save_draft(vault, g, box, to, cc, subject, body, in_reply_to="", references=""):
+    """임시 보관함에 초안으로 넣는다. 보내지 않는다.
+
+    A대학와 다음은 IMAP APPEND 로 임시 보관함에 넣고, 지메일은 초안 API 를 쓴다.
+    어느 쪽이든 웹메일에서 열어 고치고 보내는 것은 사람이 한다.
+    """
+    to = " ".join(str(to or "").split())
+    if not to:
+        raise ValueError("받는 사람이 없다.")
+    cc = " ".join(str(cc or "").split())
+    subject = " ".join(str(subject or "").split()) or "(제목 없음)"
+    body = str(body or "").strip()
+    if not body:
+        raise ValueError("본문이 비어 있다.")
+
+    if box == "Gmail":
+        if not gmail_can_draft(g):
+            raise RuntimeError("지메일에 초안을 저장할 권한이 없다. "
+                               "메일 확인 칸의 \"지우기 권한 추가\"를 누르면 같이 받는다.")
+        frm = str(g.api("GET", GMAIL + "/profile").get("emailAddress", ""))
+        msg = _build_msg(frm, to, cc, subject, body, in_reply_to, references)
+        raw = base64.urlsafe_b64encode(msg.as_bytes()).decode().rstrip("=")
+        d = g.api("POST", GMAIL + "/drafts", body={"message": {"raw": raw}})
+        return {"box": box, "folder": "임시보관함", "to": to, "subject": subject,
+                "id": str(d.get("id", ""))}
+
+    if box not in TRASHABLE:
+        raise ValueError(str(box) + " 메일함에는 초안을 저장할 수 없다.")
+
+    P = _univ(vault)
+    if box == "다음":
+        creds = daum_credentials(vault)
+        if not creds or not creds[0]:
+            raise RuntimeError("저장된 다음 메일 계정이 없다.")
+        M = daum_connect(*creds)
+        frm = creds[0] if "@" in creds[0] else creds[0] + "@daum.net"
+    else:
+        M, cfg = P.connect_imap()
+        frm = str(cfg.get("address") or "")
+    try:
+        folder = P.find_special(M, "drafts")
+        msg = _build_msg(frm, to, cc, subject, body, in_reply_to, references)
+        typ, resp = M.append(P._quote(folder), "(\\Seen \\Draft)",
+                             imaplib.Time2Internaldate(time.time()), msg.as_bytes())
+        if typ != "OK":
+            raise RuntimeError("임시 보관함에 저장하지 못했다: %s" % (resp,))
+        # IMAP 폴더 이름은 UTF-7 로 적혀 있다. 그대로 두면 화면에 암호처럼 보인다.
+        try:
+            shown = P.utf7_decode(folder)
+        except Exception:  # noqa: BLE001
+            shown = folder
+        return {"box": box, "folder": shown, "to": to, "subject": subject, "id": ""}
+    finally:
+        try:
+            M.logout()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _dismiss_path(here):

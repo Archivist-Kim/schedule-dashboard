@@ -259,6 +259,11 @@ body:has(.dock.on) .row .acts{opacity:0;pointer-events:none}
       <button class="btn" id="respGo">초안 쓰기</button>
     </div>
     <textarea id="respText" spellcheck="false" aria-label="초안"></textarea>
+    <div class="ctl">
+      <select id="respBox" aria-label="어느 메일함에 넣을지"></select>
+      <input type="text" id="respTo" placeholder="받는 사람 주소">
+      <button class="mini" id="respSave" title="보내지 않는다. 임시 보관함에 넣어 두기만 한다">임시 보관함에 저장</button>
+    </div>
   </div>
   <div class="foot">
     <input type="text" id="respSign" placeholder="맺음말 (예: 김OO 드림). 한 번 적으면 기억한다"
@@ -566,11 +571,58 @@ const Respond = {
       this.ctx = c;
       this.el("respSrc").textContent = this.describe(c);
       if (!c.mail && list !== "contacts") this.el("respKind").value = "doc";
+      this.fillBoxes(c);
       this.el("respAsk").focus();
     } catch (er) {
-      this.ctx = { list, text, mail: null, note: "" };
+      this.ctx = { list, text, mail: null, note: "", boxes: [] };
       this.el("respSrc").textContent = "원문을 찾지 못했다: " + er.message +
         "\n적어 둔 글귀만 보고 쓴다.";
+      this.fillBoxes(this.ctx);
+    }
+  },
+  /* 초안을 넣어 둘 메일함과 받는 사람을 채운다. 원문이 있으면 그 메일함과
+     보낸 사람을 기본으로 삼는다. 넣을 곳이 없으면 저장 단추를 잠근다. */
+  fillBoxes(c) {
+    const sel = this.el("respBox"), boxes = c.boxes || [], m = c.mail;
+    sel.innerHTML = boxes.map(b => '<option value="' + esc(b) + '">' + esc(b) + "</option>").join("");
+    if (m && boxes.indexOf(m.box) >= 0) sel.value = m.box;
+    this.el("respTo").value = (m && m.addr) || "";
+    const none = boxes.length === 0;
+    sel.disabled = none;
+    this.el("respSave").disabled = none;
+    this.el("respSave").title = none ? "초안을 넣어 둘 메일함이 없다"
+      : "보내지 않는다. 임시 보관함에 넣어 두기만 한다";
+  },
+  /* 초안의 첫 줄에 적힌 제목을 떼어 낸다. 없으면 전체가 본문이다. */
+  parse() {
+    const lines = this.el("respText").value.split("\n");
+    for (let i = 0; i < lines.length && i < 4; i++) {
+      const m = lines[i].match(/^\s*(?:제목|Subject)\s*[:：]\s*(.+)$/);
+      if (m) return { subject: m[1].trim(), body: lines.slice(i + 1).join("\n").trim() };
+      if (lines[i].trim()) break;      // 제목이 아닌 글이 먼저 나오면 제목은 없는 것이다
+    }
+    return { subject: "", body: lines.join("\n").trim() };
+  },
+  async save() {
+    const btn = this.el("respSave"), box = this.el("respBox").value;
+    const to = this.el("respTo").value.trim(), p = this.parse();
+    if (!to) { this.el("respTo").focus(); return toast("받는 사람 주소를 적어야 한다."); }
+    if (!p.body) return toast("저장할 본문이 없다. 먼저 초안을 쓴다.");
+    const m = (this.ctx && this.ctx.mail) || {};
+    /* 같은 메일함의 답장일 때만 글타래에 물린다. 다른 데로 보내는 글에
+       원문의 식별자를 붙이면 엉뚱한 대화에 끼어든다. */
+    const thread = box === m.box && this.el("respKind").value === "reply";
+    btn.disabled = true; btn.textContent = "저장 중";
+    try {
+      const r = await post("/api/draft/save", { box, to, cc: "",
+        subject: p.subject, body: p.body,
+        inReplyTo: thread ? (m.messageId || "") : "",
+        references: thread ? (m.references || "") : "" });
+      toast(r.saved.box + " 임시 보관함에 넣었다. 웹메일에서 확인하고 보내면 된다.");
+    } catch (er) {
+      toast(er.message);
+    } finally {
+      btn.disabled = false; btn.textContent = "임시 보관함에 저장";
     }
   },
   describe(c) {
@@ -656,6 +708,7 @@ const Respond = {
 };
 Respond.el("respGo").addEventListener("click", () => Respond.write());
 Respond.el("respCopy").addEventListener("click", () => Respond.copy());
+Respond.el("respSave").addEventListener("click", () => Respond.save());
 Respond.el("respClose").addEventListener("click", () => Respond.close());
 Respond.el("respSign").addEventListener("change", e => Prefs.set("respSign", e.target.value.trim()));
 /* 덮개의 빈 곳을 누르면 닫는다. 상자 안을 누른 것은 그냥 둔다. */

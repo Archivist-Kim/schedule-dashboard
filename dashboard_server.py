@@ -249,7 +249,9 @@ def respond_context(list_id, text, src):
     if not text:
         raise ValueError("어떤 항목인지 알 수 없다.")
     out = {"list": list_id, "title": (LISTS.get(list_id) or {}).get("title", ""),
-           "text": text, "today": date.today().isoformat(), "mail": None, "note": ""}
+           "text": text, "today": date.today().isoformat(), "mail": None, "note": "",
+           # 초안을 넣어 둘 수 있는 메일함. 화면이 고를 거리를 준다.
+           "boxes": mail.draftable_boxes(VAULT, G)}
     box = uid = msgid = ""
     if str(src).startswith("mail:"):
         bits = str(src).split(":", 3)
@@ -559,6 +561,14 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, respond_context(
                     str(body.get("list", "")), str(body.get("text", "")),
                     str(body.get("src", ""))))
+            elif path == "/api/draft/save":
+                # 초안을 임시 보관함에 넣는다. 보내지 않는다.
+                r = mail.save_draft(VAULT, G, str(body.get("box", "")),
+                                    str(body.get("to", "")), str(body.get("cc", "")),
+                                    str(body.get("subject", "")), str(body.get("body", "")),
+                                    str(body.get("inReplyTo", "")),
+                                    str(body.get("references", "")))
+                return self._send(200, {"ok": True, "saved": r})
             elif path == "/api/suggest/skip":
                 # 제안 하나를 넘긴다. 목록에는 넣지 않고 다시 올리지만 않는다.
                 suggest.skip(HERE, str(body.get("key", "")))
