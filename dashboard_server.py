@@ -7,6 +7,7 @@ import base64
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -660,7 +661,34 @@ class H(BaseHTTPRequestHandler):
             return self._send(500, {"error": str(e)})
 
 
+def install_local_bridge():
+    """다리와 설정을 이 컴퓨터에도 한 벌 둔다.
+
+    앱은 요청마다 bridge.py 를 돌리는데, 그 파일이 구글 드라이브에 있어서
+    드라이브가 잠깐 끊기면 앱이 통째로 멈춘다. 사본이 있으면 그동안에도
+    이미 떠 있는 서버와 주고받을 수 있다. 본체 자리는 옆에 적어 둔다.
+    """
+    try:
+        os.makedirs(STORE, exist_ok=True)
+        for name in ("bridge.py", "config.json"):
+            src, dst = os.path.join(HERE, name), os.path.join(STORE, name)
+            if not os.path.isfile(src):
+                continue
+            # 내용이 같으면 건드리지 않는다. 드라이브에 쓸데없는 변경을 남기지 않는다
+            try:
+                if open(dst, "rb").read() == open(src, "rb").read():
+                    continue
+            except OSError:
+                pass
+            shutil.copyfile(src, dst)
+        with open(os.path.join(STORE, "app_dir.txt"), "w", encoding="utf-8") as f:
+            f.write(HERE)
+    except OSError:
+        pass          # 사본을 못 두어도 본체는 그대로 돈다
+
+
 def main():
+    install_local_bridge()
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
     except OSError:

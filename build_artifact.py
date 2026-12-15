@@ -43,16 +43,17 @@ const APP_DIR_BUILT = "%APP_DIR%";   /* 만든 컴퓨터의 폴더. 다른 컴�
 let APP_DIR = APP_DIR_BUILT;
 const APP_PORT = %PORT%;
 let DESKTOP = null, PY = "python";
+/* 다리는 보통 구글 드라이브의 앱 폴더에 있다. 드라이브가 잠깐 끊기면 그 파일을
+   부르지 못해 앱이 통째로 멈춘다. 서버가 이 컴퓨터에 받아 둔 사본을 뒤에 두고,
+   앞의 것이 안 되면 사본으로 넘어간다. 서버가 이미 떠 있으면 사본만으로도 다 된다. */
+const LOCAL_BRIDGE = "%LOCALAPPDATA%\\\\일정대시보드\\\\bridge.py";
+let BRIDGE = null;   /* 지난번에 통한 다리. 다음부터 그것부터 부른다 */
 
-async function runBridge(method, path, bodyText) {
-  const cmd = PY + ' -X utf8 "' + APP_DIR + '\\\\bridge.py" ' + method + ' "' + path + '"';
-  let r;
-  try {
-    r = await DESKTOP.childProcess.exec(cmd, { cwd: APP_DIR, timeout: 180000, input: bodyText || "" });
-  } catch (e) {
-    throw new Error(String(e.message).startsWith("EPERM")
-      ? "파일과 명령 권한이 없다. 앱 메뉴의 권한에서 허용해야 한다." : e.message);
-  }
+async function execBridge(script, method, path, bodyText) {
+  const cmd = PY + ' -X utf8 "' + script + '" ' + method + ' "' + path + '"';
+  /* 사본을 부를 때 앱 폴더를 작업 폴더로 삼으면, 그 폴더가 없을 때 같이 넘어진다 */
+  const cwd = script === LOCAL_BRIDGE ? "C:\\\\" : APP_DIR;
+  const r = await DESKTOP.childProcess.exec(cmd, { cwd, timeout: 180000, input: bodyText || "" });
   const out = (r.stdout || "").replace(/^\\uFEFF/, "");
   const nl = out.indexOf("\\n");
   if (nl < 0) throw new Error(((r.stderr || "").trim() || "다리가 응답하지 않았다").slice(0, 300));
@@ -64,12 +65,31 @@ async function runBridge(method, path, bodyText) {
     json: async () => { try { return JSON.parse(body || "{}"); } catch (e) { return { error: body.slice(0, 300) }; } },
   };
 }
+async function runBridge(method, path, bodyText) {
+  const all = [APP_DIR + "\\\\bridge.py", LOCAL_BRIDGE];
+  const tries = BRIDGE ? [BRIDGE].concat(all.filter(x => x !== BRIDGE)) : all;
+  let last = "";
+  for (const script of tries) {
+    try {
+      const r = await execBridge(script, method, path, bodyText);
+      BRIDGE = script;
+      return r;
+    } catch (e) {
+      if (String(e.message).startsWith("EPERM"))
+        throw new Error("파일과 명령 권한이 없다. 앱 메뉴의 권한에서 허용해야 한다.");
+      last = e.message;
+      BRIDGE = null;
+    }
+  }
+  throw new Error("대시보드와 이어지지 않는다. 구글 드라이브가 끊겼는지 보고, 다시 붙은 뒤에 "
+    + "창을 새로 고친다. (" + String(last).slice(0, 120) + ")");
+}
 function bridgeFetch(url, init) {
   return runBridge((init && init.method) || "GET", url, init && init.body);
 }
 /* 옵시디언과 브라우저는 샌드박스 안에서 못 연다. cmd 의 start 로 넘긴다. */
 function shellOpen(uri) {
-  return DESKTOP.childProcess.exec('start "" "' + uri + '"', { cwd: APP_DIR, timeout: 15000 })
+  return DESKTOP.childProcess.exec('start "" "' + uri + '"', { cwd: "C:\\\\", timeout: 15000 })
     .catch(e => toast("열지 못했다: " + e.message));
 }
 function openObsidian(file) {
@@ -116,6 +136,8 @@ function appDirCandidates() {
   if (en !== tail) tails.push(en);
   const out = [Prefs.get("appDir"), APP_DIR_BUILT];
   "GHIJKLDEF".split("").forEach(d => tails.forEach(t => out.push(d + ":" + t)));
+  /* 맨 뒤에 둔다. 본체가 있으면 본체를 쓰고, 없을 때만 사본으로 연다 */
+  out.push("%LOCALAPPDATA%\\\\일정대시보드");
   return out.filter((v, i, a) => v && a.indexOf(v) === i);
 }
 async function resolveAppDir() {
@@ -156,7 +178,7 @@ function askAppDir() {
 async function pickPython() {
   for (const cand of ["python", "py -3"]) {
     try {
-      const r = await DESKTOP.childProcess.exec(cand + ' -c "print(1)"', { cwd: APP_DIR, timeout: 30000 });
+      const r = await DESKTOP.childProcess.exec(cand + ' -c "print(1)"', { cwd: "C:\\\\", timeout: 30000 });
       if (r.code === 0 && (r.stdout || "").trim() === "1") return cand;
     } catch (e) {
       if (String(e.message).startsWith("EPERM")) throw e;
