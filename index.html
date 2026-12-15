@@ -147,6 +147,11 @@ a.tag:hover{color:var(--accent);border-color:var(--accent)}
 .row:hover .acts,.row:focus-within .acts{opacity:1}
 @media (hover:none){.acts{opacity:1}}
 .acts.ghost{visibility:hidden}  /* 자리만 차지한다 */
+/* 연락할 사람과 회신 대기 줄에는 대응이 하나 더 붙어 78 안에 들어가지 않는다.
+   넘치면 왼쪽으로 삐져나와 "오늘" 같은 날짜 글씨를 덮는다. 그 두 칸만 오른쪽을
+   더 비우고 단추 자리도 그만큼 넓힌다. */
+#s-l-contacts .body,#s-l-waiting .body{padding-right:128px}
+#s-l-contacts .acts,#s-l-waiting .acts{width:116px;margin-right:-126px}
 .add.edit{margin:4px 0}
 /* 분류 칸이 붙으면서 창이 좁을 때 제목 칸이 한 글자로 쪼그라들었다. 줄을 바꾸게 둔다. */
 .add.edit input[name=title]{flex:1 1 200px;min-width:140px}
