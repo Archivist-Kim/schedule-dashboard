@@ -264,7 +264,8 @@ def respond_context(kind, text, src, list_id=""):
         bits = str(src).split(":", 3)
         if len(bits) == 4:
             box, uid, msgid = bits[1], bits[2], bits[3]
-    if not box and kind != "mail":
+    # 메일 줄은 화면이 집어 주고, 소식은 브리핑 메일에서 뽑은 것이라 원문을 더듬지 않는다
+    if not box and kind not in ("mail", "news"):
         hit = _find_mail(text)
         if hit:
             box = str(hit.get("box", ""))
@@ -276,6 +277,18 @@ def respond_context(kind, text, src, list_id=""):
         except Exception as e:  # noqa: BLE001  원문이 없어도 초안은 쓸 수 있다
             out["note"] = "원문을 읽지 못했다: " + str(e)[:160]
     return out
+
+
+_folders = {"at": 0.0, "list": []}
+
+
+def note_folders():
+    """노트를 넣을 폴더 목록. 볼트를 훑는 일이라 5분 동안은 담아 둔 것을 쓴다."""
+    now = time.time()
+    if not _folders["list"] or now - _folders["at"] > 300:
+        _folders["list"] = collect.note_folders(VAULT)
+        _folders["at"] = now
+    return _folders["list"]
 
 
 def drop_cache():
@@ -568,6 +581,15 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, respond_context(
                     str(body.get("kind", "list")), str(body.get("text", "")),
                     str(body.get("src", "")), str(body.get("list", ""))))
+            elif path == "/api/note/folders":
+                # 노트를 넣을 폴더 목록. 볼트를 훑으므로 잠시 담아 둔다.
+                return self._send(200, {"folders": note_folders()})
+            elif path == "/api/note/save":
+                # 볼트에 노트 한 장을 새로 만든다. 있는 노트는 건드리지 않는다.
+                r = collect.note_create(VAULT, str(body.get("folder", "")),
+                                        str(body.get("title", "")), str(body.get("body", "")),
+                                        str(body.get("source", "")))
+                return self._send(200, {"ok": True, "note": r})
             elif path == "/api/draft/save":
                 # 초안을 임시 보관함에 넣는다. 보내지 않는다.
                 r = mail.save_draft(VAULT, G, str(body.get("box", "")),

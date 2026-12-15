@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time as dtime, timedelta
 
@@ -353,6 +354,82 @@ def list_delete(vault, spec, line_no, raw):
 
 
 # ───────────── 연구 과제 ─────────────
+# ───────────── 노트 만들기 ─────────────
+# 대응 창에서 쓴 글을 볼트에 노트 한 장으로 남긴다. 있는 노트는 건드리지 않는다.
+
+# 노트를 넣을 데가 아닌 폴더. 시스템, 첨부, 조테로, 서식은 빼고 보여 준다.
+_NO_NOTE_DIRS = {"00. System", "04. Assets", "05. Zotero", "06. Templates", "Tags"}
+# 윈도 파일 이름에 못 쓰는 글자. 대괄호는 옵시디언 링크와 겹쳐 따로 바꾼다.
+_BAD_NAME = re.compile(r'[\\/:*?"<>|]')
+_DATED = re.compile(r"\(\d{4}-\d{2}-\d{2}\)$")
+
+
+def note_folders(vault, depth=3):
+    """노트를 넣을 만한 폴더를 훑는다. 볼트 뿌리부터 depth 단계까지다."""
+    out = []
+    root = os.path.abspath(vault)
+
+    def walk(here, rel, level):
+        try:
+            entries = sorted(os.scandir(here), key=lambda e: e.name)
+        except OSError:
+            return
+        for e in entries:
+            if not e.is_dir() or e.name.startswith("."):
+                continue
+            sub = (rel + "/" + e.name) if rel else e.name
+            if sub in _NO_NOTE_DIRS or e.name in _NO_NOTE_DIRS:
+                continue
+            out.append(sub)
+            if level < depth:
+                walk(e.path, sub, level + 1)
+
+    walk(root, "", 1)
+    return out
+
+
+def note_name(title):
+    """제목을 파일 이름으로 바꾼다. 날짜가 안 붙어 있으면 오늘 날짜를 붙인다."""
+    t = unicodedata.normalize("NFC", " ".join(str(title).split()))
+    # 대괄호는 옵시디언에서 링크로 읽히므로 둥근 괄호로 바꾼다
+    t = t.replace("[", "(").replace("]", ")")
+    t = _BAD_NAME.sub(" ", t).strip(" .")
+    t = " ".join(t.split())
+    if not t:
+        raise ValueError("노트 제목이 비어 있다.")
+    if not _DATED.search(t):
+        t += "(" + date.today().isoformat() + ")"
+    return t[:120]
+
+
+def note_create(vault, folder, title, body, source=""):
+    """볼트에 노트 한 장을 새로 만든다. 같은 이름이 있으면 덮지 않고 멈춘다."""
+    root = os.path.abspath(vault)
+    parts = [p for p in str(folder or "").replace("\\", "/").split("/") if p]
+    # 거슬러 올라가는 경로는 조용히 고쳐 쓰지 않고 거절한다. 어디에 쓰는지가 분명해야 한다
+    if any(p == ".." for p in parts) or os.path.isabs(str(folder or "")):
+        raise ValueError("볼트 밖에는 쓰지 않는다.")
+    rel = "/".join(parts)
+    base = os.path.abspath(os.path.join(root, rel))
+    if os.path.commonpath([root, base]) != root:
+        raise ValueError("볼트 밖에는 쓰지 않는다.")
+    body = str(body or "").strip()
+    if not body:
+        raise ValueError("노트에 담을 글이 없다.")
+    name = note_name(title)
+    path = os.path.join(base, name + ".md")
+    if os.path.exists(path):
+        raise ValueError("같은 이름의 노트가 이미 있다: " + name)
+    today = date.today().isoformat()
+    head = (f"---\ntitle: {name}\ntype: reference\nric: none\nstatus:\n"
+            f"tags:\n  - dashboard\ncreated: {today}\nupdated: {today}\nrelated: []\n---\n\n"
+            f"# {name}\n\n")
+    tail = ("\n\n---\n\n" + source.strip() + "\n") if str(source).strip() else "\n"
+    os.makedirs(base, exist_ok=True)
+    _write(path, head + body + tail, "\n")
+    return {"name": name, "path": (rel + "/" if rel else "") + name + ".md"}
+
+
 _DOC_EXTS = {"md", "docx", "hwp", "hwpx", "pptx", "xlsx", "pdf"}
 
 
